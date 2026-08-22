@@ -90,6 +90,12 @@ export class ScoreUploadService {
   private static readonly POLL_MS = 1200;
   /** Give up on a job that never terminates rather than polling forever. */
   private static readonly MAX_POLLS = 300;
+  /** How many times to re-send an upload the worker was too cold to accept. */
+  private static readonly MAX_WARMUP_RETRIES = 3;
+  /** Multiplied by the attempt number, so waits go 2s, 4s, 6s. */
+  private static readonly WARMUP_BACKOFF_MS = 2000;
+  /** Consecutive failed status polls tolerated before the job is declared lost. */
+  private static readonly MAX_POLL_FAILURES = 5;
 
   upload(file: File, title?: string, composer?: string): Observable<UploadProgress> {
     const form = new FormData();
@@ -105,6 +111,50 @@ export class ScoreUploadService {
       form.append('guestSessionId', existingSession);
     }
 
+    return this.attempt(form, 0);
+  }
+
+  /**
+   * One upload attempt, retrying itself while the worker is still starting.
+   *
+   * The retry is the fix for "I had to upload it twice". A cold worker answers the
+   * first upload with 503 and the message "please try again in a moment" — advice the
+   * learner had to follow manually, and could only follow by chance, because the
+   * previous code turned that 503 into a silent simulated run that opened the demo
+   * score. The client now takes that advice itself.
+   *
+   * Bounded, and it emits a status line before each wait: an upload that appears
+   * frozen for six seconds is not an improvement on one that fails fast.
+   */
+  private attempt(form: FormData, attemptIndex: number): Observable<UploadProgress> {
+    return this.postAndPoll(form).pipe(
+      catchError((error: unknown) => {
+        if (
+          this.isWorkerWarmingUp(error) &&
+          attemptIndex < ScoreUploadService.MAX_WARMUP_RETRIES
+        ) {
+          const waitMs = ScoreUploadService.WARMUP_BACKOFF_MS * (attemptIndex + 1);
+          return concat(
+            of<UploadProgress>({
+              stage: 'UPLOAD',
+              progress: STAGE_PROGRESS.UPLOAD,
+              message: 'The transcription service is starting up — retrying…',
+              simulated: false,
+            }),
+            timer(waitMs).pipe(switchMap(() => this.attempt(form, attemptIndex + 1))),
+          );
+        }
+
+        if (this.isUnreachable(error)) {
+          return this.simulate();
+        }
+        return throwError(() => this.toFailure(error));
+      }),
+    );
+  }
+
+  /** POST the file, then follow the job it created through to a terminal state. */
+  private postAndPoll(form: FormData): Observable<UploadProgress> {
     return this.http
       .post<UploadAcceptedResponse>(
         `${this.baseUrl}/api/v1/scores/upload`,
@@ -137,13 +187,7 @@ export class ScoreUploadService {
         switchMap((step) => {
           if (step.kind === 'progress') return of(step.value);
           if (step.kind === 'accepted') return this.pollStatus(step.value.scoreId);
-          return of();
-        }),
-        catchError((error: unknown) => {
-          if (this.isUnreachable(error)) {
-            return this.simulate();
-          }
-          return throwError(() => this.toFailure(error));
+          return of<UploadProgress>();
         }),
       );
   }
@@ -157,6 +201,10 @@ export class ScoreUploadService {
    * pipeline's internal stages change.
    */
   private pollStatus(scoreId: string): Observable<UploadProgress> {
+    // Consecutive failed polls. A local counter for one stream, not shared state:
+    // it exists so a single blip is tolerated while a genuinely dead backend is not.
+    let consecutiveFailures = 0;
+
     return timer(0, ScoreUploadService.POLL_MS).pipe(
       switchMap((tick) => {
         if (tick > ScoreUploadService.MAX_POLLS) {
@@ -169,19 +217,51 @@ export class ScoreUploadService {
               ),
           );
         }
-        return this.http.get<ScoreStatusResponse>(
-          `${this.baseUrl}/api/v1/scores/${scoreId}/status`,
-        );
+
+        return this.http
+          .get<ScoreStatusResponse>(`${this.baseUrl}/api/v1/scores/${scoreId}/status`)
+          .pipe(
+            map((status) => {
+              consecutiveFailures = 0;
+              return this.toProgress(status, scoreId);
+            }),
+            catchError((error: unknown) => {
+              // The upload was accepted, so the job exists and is almost certainly
+              // still running. A dropped poll — a restarting API, a momentary 5xx, a
+              // 404 before the row is readable — is not a reason to abandon it and
+              // send the learner somewhere else. Report "still working" and try the
+              // next tick, and only give up once several in a row have failed.
+              if (this.isTransientPollFailure(error)) {
+                consecutiveFailures += 1;
+                if (consecutiveFailures <= ScoreUploadService.MAX_POLL_FAILURES) {
+                  return of<UploadProgress>({
+                    stage: 'RECOGNISE',
+                    progress: STAGE_PROGRESS.UPLOAD,
+                    message: 'Waiting for the transcription service…',
+                    simulated: false,
+                  });
+                }
+              }
+              return throwError(() => error);
+            }),
+          );
       }),
-      map((status) => this.toProgress(status, scoreId)),
       // Complete the stream once a terminal state is reported.
       takeUntilDone(),
       catchError((error: unknown) => {
         if (error instanceof UploadFailedError) return throwError(() => error);
-        if (this.isUnreachable(error)) return this.simulate();
+        // Never simulate from here. By this point a real score id exists, and
+        // switching to the demo would silently replace the learner's own piece with
+        // a different one — the same failure mode as the 503 path above.
         return throwError(() => this.toFailure(error));
       }),
     );
+  }
+
+  /** A failed status poll that says nothing about whether the job is still alive. */
+  private isTransientPollFailure(error: unknown): boolean {
+    if (!(error instanceof HttpErrorResponse)) return false;
+    return error.status === 0 || error.status === 404 || error.status >= 500;
   }
 
   private toProgress(status: ScoreStatusResponse, scoreId: string): UploadProgress {
@@ -276,15 +356,33 @@ export class ScoreUploadService {
   /**
    * Is this "the server is not there", as opposed to "the server said no"?
    *
-   * Status 0 is a network-level failure. 404 means the endpoint does not exist yet,
-   * which during this migration means the backend predates the upload route — both are
-   * cases where simulating is more useful than an error.
+   * Status 0 is a network-level failure; 404 means the upload route does not exist,
+   * which during this migration means the backend predates it. In both cases nothing
+   * answered, and simulating is more useful than an error.
+   *
+   * 502 and 503 used to be in this list, and that is what made every first upload
+   * appear to need a second one. Those are answers from a backend that is very much
+   * there: 503 is "the transcription worker is still starting, try again", 502 is
+   * "the worker rejected this file". Treating them as absence meant the very first
+   * upload after a cold start silently switched to the simulation, walked a fake
+   * stepper, and opened the DEMO score. The learner, seeing the wrong piece, uploaded
+   * again — by which time the worker was warm and it worked. Hence "you have to
+   * upload it twice".
    */
   private isUnreachable(error: unknown): boolean {
     return (
-      error instanceof HttpErrorResponse &&
-      (error.status === 0 || error.status === 404 || error.status === 502 || error.status === 503)
+      error instanceof HttpErrorResponse && (error.status === 0 || error.status === 404)
     );
+  }
+
+  /**
+   * A 503 from our own API means the worker is warming up and the request is worth
+   * repeating. Retrying here rather than asking the learner to is the whole point:
+   * they cannot tell a warming worker from a broken one, and the backend already
+   * told us which this is.
+   */
+  private isWorkerWarmingUp(error: unknown): boolean {
+    return error instanceof HttpErrorResponse && error.status === 503;
   }
 
   private toFailure(error: unknown): UploadFailedError {

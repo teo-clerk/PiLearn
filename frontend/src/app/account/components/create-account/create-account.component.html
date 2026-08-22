@@ -1,78 +1,125 @@
-<article class="main-article">
-  <div class="page-title">Create Account</div>
+<div class="auth">
+  <div class="auth__brand">
+    <div class="auth__wordmark">Pi<span>Learn</span></div>
+    <p class="auth__tagline">Keep your practice progress across devices.</p>
+  </div>
 
-  <section class="main-section">
-    <div class="flex justify-center items-center h-full">
-      <form [formGroup]="createAccountForm" (ngSubmit)="onSubmit()" class="card-secondary w-full max-w-sm">
-        <h2 class="card-secondary-title text-center">Account Details</h2>
+  <div class="auth__card">
+    <nav class="auth__toggle" aria-label="Authentication">
+      <a class="auth__toggle-option" routerLink="/account/login">Sign in</a>
+      <span class="auth__toggle-option auth__toggle-option--active" aria-current="page">
+        Create account
+      </span>
+    </nav>
 
-        <div class="mb-4">
-          <label for="name" class="block text-sm font-medium mb-2">name</label>
-          <input type="text" id="name" formControlName="name"
-            class="input-field w-full"
-            placeholder="Enter your name">
-          @if (createAccountForm.get('name')?.invalid && createAccountForm.get('name')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              name is required.
-            </div>
-          }
+    @if (errorMessage) {
+      <div class="auth__alert" role="alert">
+        <span>{{ errorMessage }}</span>
+        <button
+          type="button"
+          class="auth__alert-dismiss"
+          aria-label="Dismiss error"
+          (click)="clearError()"
+        >×</button>
+      </div>
+    }
+
+    <form [formGroup]="createAccountForm" (ngSubmit)="onSubmit()">
+      <div class="field">
+        <label class="field__label" for="name">Name</label>
+        <input
+          id="name"
+          type="text"
+          class="field__input"
+          [class.field__input--invalid]="createAccountForm.get('name')?.invalid && createAccountForm.get('name')?.touched"
+          formControlName="name"
+          autocomplete="name"
+          placeholder="How should we greet you?"
+        />
+        @if (createAccountForm.get('name')?.invalid && createAccountForm.get('name')?.touched) {
+          <p class="field__error">A name is required.</p>
+        }
+      </div>
+
+      <div class="field">
+        <label class="field__label" for="email">Email</label>
+        <input
+          id="email"
+          type="email"
+          class="field__input"
+          [class.field__input--invalid]="createAccountForm.get('email')?.invalid && createAccountForm.get('email')?.touched"
+          formControlName="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+        />
+        @if (createAccountForm.get('email')?.invalid && createAccountForm.get('email')?.touched) {
+          <p class="field__error">
+            @if (createAccountForm.get('email')?.errors?.['required']) {
+              An email address is required.
+            } @else {
+              That does not look like an email address.
+            }
+          </p>
+        }
+      </div>
+
+      <div class="field">
+        <label class="field__label" for="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          class="field__input"
+          [class.field__input--invalid]="createAccountForm.get('password')?.invalid && createAccountForm.get('password')?.touched"
+          formControlName="password"
+          autocomplete="new-password"
+          placeholder="At least 8 characters"
+          (input)="checkPasswordStrength($any($event.target).value)"
+        />
+
+        <div class="strength" aria-hidden="true">
+          <span class="strength__bar" [class.strength__bar--weak]="passwordStrength.weak || passwordStrength.medium || passwordStrength.strong"></span>
+          <span class="strength__bar" [class.strength__bar--medium]="passwordStrength.medium || passwordStrength.strong"></span>
+          <span class="strength__bar" [class.strength__bar--strong]="passwordStrength.strong"></span>
         </div>
+        <p class="strength__label" aria-live="polite">{{ strengthLabel }}</p>
 
-        <div class="mb-4">
-          <label for="email" class="block text-sm font-medium mb-2">Email</label>
-          <input type="email" id="email" formControlName="email"
-            class="input-field w-full"
-            placeholder="Enter your email">
-          @if (createAccountForm.get('email')?.invalid && createAccountForm.get('email')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              @if (createAccountForm.get('email')?.errors?.['required']) {
-                <span>Email is required.</span>
-              }
-              @if (createAccountForm.get('email')?.errors?.['email']) {
-                <span>Invalid email format.</span>
-              }
-            </div>
-          }
-        </div>
+        @if (createAccountForm.get('password')?.invalid && createAccountForm.get('password')?.touched) {
+          <p class="field__error">Use at least 8 characters.</p>
+        }
+      </div>
 
-        <div class="mb-4">
-          <label for="password" class="block text-sm font-medium mb-2">Password</label>
-          <input type="password" id="password" formControlName="password"
-            class="input-field w-full"
-            placeholder="Enter your password" (input)="checkPasswordStrength($any($event.target).value)">
-          @if (createAccountForm.get('password')?.invalid && createAccountForm.get('password')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              Password must be at least 8 characters long.
-            </div>
-          }
-          <div class="flex mt-1">
-            <div class="w-1/3 h-2 rounded-l-lg" [class.bg-strength-weak]="passwordStrength.weak" [class.bg-strength-off]="!passwordStrength.weak"></div>
-            <div class="w-1/3 h-2" [class.bg-strength-medium]="passwordStrength.medium" [class.bg-strength-off]="!passwordStrength.medium"></div>
-            <div class="w-1/3 h-2 rounded-r-lg" [class.bg-strength-strong]="passwordStrength.strong" [class.bg-strength-off]="!passwordStrength.strong"></div>
-          </div>
-        </div>
+      <div class="field">
+        <label class="field__label" for="confirmPassword">Confirm password</label>
+        <input
+          id="confirmPassword"
+          type="password"
+          class="field__input"
+          [class.field__input--invalid]="createAccountForm.get('confirmPassword')?.errors?.['mismatch'] && createAccountForm.get('confirmPassword')?.touched"
+          formControlName="confirmPassword"
+          autocomplete="new-password"
+          placeholder="Type it once more"
+        />
+        @if (createAccountForm.get('confirmPassword')?.errors?.['mismatch'] && createAccountForm.get('confirmPassword')?.touched) {
+          <p class="field__error">The two passwords do not match.</p>
+        }
+      </div>
 
-        <div class="mb-6">
-          <label for="confirmPassword" class="block text-sm font-medium mb-2">Confirm Password</label>
-          <input type="password" id="confirmPassword" formControlName="confirmPassword"
-            class="input-field w-full"
-            placeholder="Confirm your password">
-          @if (createAccountForm.get('confirmPassword')?.errors?.['mismatch'] && createAccountForm.get('confirmPassword')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              Passwords do not match.
-            </div>
-          }
-        </div>
+      <button
+        type="submit"
+        class="auth__submit"
+        [disabled]="createAccountForm.invalid || isLoading"
+      >
+        @if (isLoading) {
+          <span class="auth__spinner" aria-hidden="true"></span>
+          <span>Creating your account…</span>
+        } @else {
+          <span>Create account</span>
+        }
+      </button>
+    </form>
 
-        <button type="submit" [disabled]="createAccountForm.invalid"
-          class="btn-primary w-full">
-          Create Account
-        </button>
-      </form>
-    </div>
-  </section>
-</article>
+    <p class="auth__footnote">
+      Already have one? <a routerLink="/account/login">Sign in instead</a>.
+    </p>
+  </div>
+</div>

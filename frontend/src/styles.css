@@ -27,6 +27,48 @@
 	--text-3xl--line-height: 1.3;
 }
 
+/* ── PiLearn surface tokens ──────────────────────────────────────────────────
+   The practice, library and onboarding surfaces theme off these rather than off
+   Tailwind utilities, because they need mixes and gradients that `@apply` cannot
+   express without expanding into every rule.
+
+   These were previously referenced but never defined. `var(--color-surface, #fff)`
+   therefore resolved to WHITE inside a dark app, and every panel using it rendered
+   near-white text on a near-white card — the onboarding dialog was unreadable.
+   Defining them here fixes that at the source, for all five components that use
+   them, rather than per component.
+
+   Values track the neutral/zinc scale the rest of the app already uses. Emerald is
+   the interactive accent because it is already the focus ring on `.input-field`
+   and the active state on `.capsule-primary`; red stays reserved for titles and
+   errors, so a selected option can never be mistaken for a failed one. */
+:root {
+	/* Backgrounds, darkest to lightest */
+	--color-surface-sunken: #0c0c0e;
+	--color-surface: #18181b;
+	--color-surface-raised: #232327;
+	--color-surface-overlay: rgb(0 0 0 / 72%);
+
+	/* Borders */
+	--color-border: #35353b;
+	--color-border-strong: #4b4b53;
+
+	/* Text, in descending prominence */
+	--color-text: #f4f4f5;
+	--color-text-muted: #a1a1aa;
+	--color-text-faint: #71717a;
+
+	/* Interactive accent */
+	--color-accent: #10b981;
+	--color-accent-strong: #34d399;
+	--color-accent-contrast: #04231a;
+
+	/* Semantic feedback */
+	--color-correct: #22c55e;
+	--color-wrong: #ef4444;
+	--color-warn: #f59e0b;
+}
+
 @layer components {
 	.btn {
 		@apply rounded-sm font-bold py-2 px-6 tracking-[0.075em] bg-neutral-700 text-white

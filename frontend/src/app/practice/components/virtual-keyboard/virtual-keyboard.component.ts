@@ -16,7 +16,7 @@ import {
 } from './keyboard-geometry';
 
 /** Visual state of a key, in precedence order (highest wins). */
-export type KeyState = 'error' | 'active' | 'expected' | 'idle';
+export type KeyState = 'error' | 'correct' | 'active' | 'expected' | 'idle';
 
 export interface KeyPressEvent {
   midi: number;
@@ -63,6 +63,7 @@ export interface KeyPressEvent {
           [attr.aria-pressed]="stateFor(key.midi) === 'active'"
           (pointerdown)="onPointerDown($event, key)"
           (pointerenter)="onPointerEnter(key)"
+          (pointerleave)="onPointerLeave(key)"
           (pointerup)="onPointerUp(key)"
           (pointercancel)="onPointerUp(key)"
           (keydown.enter)="onPointerDown($event, key)"
@@ -148,9 +149,41 @@ export interface KeyPressEvent {
         fill: #c9a400;
       }
 
+      /* Verdict flashes. Both animate rather than simply recolouring: a static
+         colour change at 60ms is easy to miss mid-phrase, whereas a brief overshoot
+         in brightness and stroke reads as a reaction to what you just did. The host
+         removes the class after the animation, so the next press replays it. */
+      .key--correct.key--white,
+      .key--correct.key--black {
+        fill: #22c55e;
+        stroke: #bbf7d0;
+        stroke-width: 1.5;
+        animation: key-correct 380ms ease-out;
+      }
+
       .key--error.key--white,
       .key--error.key--black {
-        fill: #ff3b30;
+        fill: #ef4444;
+        stroke: #fecaca;
+        stroke-width: 1.5;
+        animation: key-wrong 380ms ease-out;
+      }
+
+      @keyframes key-correct {
+        0%   { fill: #86efac; stroke-width: 3; }
+        45%  { fill: #22c55e; stroke-width: 2; }
+        100% { fill: #22c55e; stroke-width: 1.5; }
+      }
+
+      /* A lateral nudge rather than a colour ramp: "shake" is the conventional
+         signal for rejection and it does not rely on the learner distinguishing two
+         shades of red. Translation only, so it never triggers layout. */
+      @keyframes key-wrong {
+        0%   { fill: #fca5a5; transform: translateX(0); }
+        20%  { transform: translateX(-1.5px); }
+        45%  { fill: #ef4444; transform: translateX(1.5px); }
+        70%  { transform: translateX(-1px); }
+        100% { fill: #ef4444; transform: translateX(0); }
       }
 
       .key:focus-visible {
@@ -187,6 +220,13 @@ export interface KeyPressEvent {
         .key {
           transition: none;
         }
+        /* The colours still carry the verdict; only the motion is dropped. */
+        .key--correct.key--white,
+        .key--correct.key--black,
+        .key--error.key--white,
+        .key--error.key--black {
+          animation: none;
+        }
       }
     `,
   ],
@@ -203,6 +243,8 @@ export class VirtualKeyboardComponent {
   readonly expectedNotes = input<readonly number[]>([]);
   /** Keys played that should not have been — instant visual feedback. */
   readonly errorNotes = input<readonly number[]>([]);
+  /** Keys just played correctly. Transient: the host clears these after a beat. */
+  readonly correctNotes = input<readonly number[]>([]);
 
   /** Whether clicking or keyboard-focusing a key emits events. */
   readonly interactive = input<boolean>(true);
@@ -238,9 +280,20 @@ export class VirtualKeyboardComponent {
    */
   private pointerIsDown = false;
 
+  /**
+   * Keys this component has emitted `keyDown` for and not yet released.
+   *
+   * Tracked because a glissando presses keys the host never asked about: dragging
+   * across the keyboard fired `keyDown` on every key entered and `keyUp` on none of
+   * them, so every key crossed stayed lit and sounding for the rest of the session.
+   * Nothing can release a note it does not know is held.
+   */
+  private readonly held = new Set<number>();
+
   private readonly activeSet = computed(() => new Set(this.activeMidiNotes()));
   private readonly expectedSet = computed(() => new Set(this.expectedNotes()));
   private readonly errorSet = computed(() => new Set(this.errorNotes()));
+  private readonly correctSet = computed(() => new Set(this.correctNotes()));
 
   readonly layout = computed(() =>
     // Fixed white-key width in viewBox units; the SVG scales it to the host width, so
@@ -260,8 +313,11 @@ export class VirtualKeyboardComponent {
 
   stateFor(midi: number): KeyState {
     // Precedence matters: a wrong note must read as wrong even while it is held, and
-    // even if it happens to also be expected later in the bar.
+    // even if it happens to also be expected later in the bar. A confirmed-correct
+    // note outranks merely being held, so the learner sees the verdict rather than
+    // the mechanical fact that a key is down.
     if (this.errorSet().has(midi)) return 'error';
+    if (this.correctSet().has(midi)) return 'correct';
     if (this.activeSet().has(midi)) return 'active';
     if (this.expectedSet().has(midi)) return 'expected';
     return 'idle';
@@ -282,6 +338,7 @@ export class VirtualKeyboardComponent {
     const state = this.stateFor(key.midi);
     const suffix =
       state === 'idle' ? '' : `, ${state === 'active' ? 'pressed' : state}`;
+
     return `${key.name}${suffix}`;
   }
 
@@ -293,32 +350,66 @@ export class VirtualKeyboardComponent {
     // origin key and defeat glissando. Releases outside the keyboard are handled by
     // the window-level pointerup below.
     this.pointerIsDown = true;
-    this.keyDown.emit({ midi: key.midi, name: key.name });
+    this.press(key);
   }
 
   /** Glissando: entering a key with the pointer held sounds it. */
   onPointerEnter(key: KeyLayout): void {
     if (!this.interactive() || !this.pointerIsDown) return;
-    this.keyDown.emit({ midi: key.midi, name: key.name });
+    this.press(key);
+  }
+
+  /**
+   * Leaving a key mid-drag releases it.
+   *
+   * The other half of glissando, and the half that was missing. Without it every key
+   * the pointer crossed stayed held: a single drag across two octaves left two dozen
+   * keys lit yellow and two dozen notes sounding, with no way to stop them.
+   */
+  onPointerLeave(key: KeyLayout): void {
+    if (!this.interactive() || !this.pointerIsDown) return;
+    this.release(key);
   }
 
   onPointerUp(key: KeyLayout): void {
     if (!this.interactive()) return;
     this.pointerIsDown = false;
-    this.keyUp.emit({ midi: key.midi, name: key.name });
+    this.release(key);
   }
 
   /**
    * Release everything when the pointer is lifted anywhere.
    *
-   * A drag frequently ends off the keyboard entirely; without a window-level release
-   * the last key stays lit and sounding.
+   * A drag frequently ends off the keyboard entirely — over the score, outside the
+   * window. Every key still held is released individually so the host stops each note,
+   * and `releaseAll` follows as a belt-and-braces sweep of any state the host holds
+   * that this component does not know about.
    */
   @HostListener('window:pointerup')
+  @HostListener('window:pointercancel')
+  @HostListener('window:blur')
   onWindowPointerUp(): void {
-    if (!this.pointerIsDown) return;
+    if (!this.pointerIsDown && this.held.size === 0) return;
     this.pointerIsDown = false;
+
+    for (const midi of [...this.held]) {
+      const key = this.layout().keys.find((candidate) => candidate.midi === midi);
+      if (key) this.keyUp.emit({ midi: key.midi, name: key.name });
+    }
+    this.held.clear();
     this.releaseAll.emit();
+  }
+
+  /** Sound a key, unless it is already sounding — re-entering must not re-trigger. */
+  private press(key: KeyLayout): void {
+    if (this.held.has(key.midi)) return;
+    this.held.add(key.midi);
+    this.keyDown.emit({ midi: key.midi, name: key.name });
+  }
+
+  private release(key: KeyLayout): void {
+    if (!this.held.delete(key.midi)) return;
+    this.keyUp.emit({ midi: key.midi, name: key.name });
   }
 
   // ── Imperative facade (pianokeys compatibility) ────────────────────────────

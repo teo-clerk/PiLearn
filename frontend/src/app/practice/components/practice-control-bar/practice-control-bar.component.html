@@ -1,0 +1,208 @@
+<header class="bar">
+  <!-- ── Row 1: where am I, how far through, and the way out ─────────────── -->
+  <div class="bar__row bar__row--identity">
+    <button type="button" class="icon-btn" (click)="leave.emit()" title="Back to your library">
+      <span aria-hidden="true">←</span>
+      <span class="icon-btn__text">Library</span>
+    </button>
+
+    <div class="identity">
+      <h1 class="identity__title">{{ roadmap()?.title || 'Practice' }}</h1>
+      @if (roadmap()?.composer; as composer) {
+        <span class="identity__composer">{{ composer }}</span>
+      }
+    </div>
+
+    <!-- Which instrument, on the identity row rather than the transport row. It is
+         chosen once per session, not per run, and row 3 was full enough that it
+         wrapped onto a fourth row of its own — which cost the score 40px. -->
+    <app-input-source-selector
+      [active]="inputSource()"
+      [midiAvailable]="midiAvailable()"
+      [midiSupported]="midiSupported()"
+      [octave]="qwertyOctave()"
+      (select)="selectInput.emit($event)"
+      (octaveUp)="octaveUp.emit()"
+      (octaveDown)="octaveDown.emit()"
+    />
+
+    <div class="progress" role="group" aria-label="Overall roadmap progress">
+      <div class="progress__track">
+        <div class="progress__fill" [style.width.%]="progressPercent()"></div>
+      </div>
+      <span class="progress__value">{{ progressPercent() }}%</span>
+    </div>
+
+    <!-- The guest notice, reduced from a full-width banner to a pill. It is a footnote
+         about where progress is stored, not an interruption to practising. -->
+    @if (isGuest()) {
+      <a
+        class="guest-pill"
+        routerLink="/account/create"
+        title="You are practising as a guest — progress stays on this device. Create an account to keep it."
+      >
+        <span class="guest-pill__dot" aria-hidden="true"></span>
+        Guest
+      </a>
+    }
+
+    <button type="button" class="icon-btn icon-btn--help" (click)="help.emit()" title="How to play (?)">
+      <span aria-hidden="true">?</span>
+      <span class="icon-btn__text">How to play</span>
+    </button>
+  </div>
+
+  <!-- ── Row 2: which exercise, and moving between them ──────────────────── -->
+  <div class="bar__row bar__row--exercise">
+    <button
+      type="button"
+      class="nav-btn"
+      [disabled]="!hasPreviousChunk() || isPlaying()"
+      (click)="previousChunk()"
+      title="Previous exercise"
+    >‹ Prev</button>
+
+    <div class="exercise">
+      <span class="exercise__bars">{{ chunkRangeLabel() }}</span>
+      <span class="exercise__position">{{ chunkPositionLabel() }}</span>
+      @if (stagesInChunk() > 0) {
+        <span class="exercise__step">Step {{ stageInChunk() }}/{{ stagesInChunk() }}</span>
+      }
+    </div>
+
+    <button
+      type="button"
+      class="nav-btn"
+      [disabled]="!hasNextChunk() || isPlaying()"
+      (click)="nextChunk()"
+      title="Next exercise"
+    >Next ›</button>
+
+    <div class="bar__spacer"></div>
+
+    <!-- Live feedback sits on this row rather than in its own strip: it belongs with
+         "which exercise", and a learner glances at it between runs, not during. -->
+    <div class="readouts">
+      <span class="readout" [attr.data-band]="accuracyBand()" aria-live="polite">
+        <strong>{{ accuracyPercent() }}%</strong> accuracy
+      </span>
+      <span class="readout">{{ timingLabel() }}</span>
+    </div>
+  </div>
+
+  <!-- ── Row 3: transport ────────────────────────────────────────────────── -->
+  <div class="bar__row bar__row--transport">
+    @if (!isPlaying()) {
+      <button type="button" class="play-btn" (click)="play.emit()" title="Play (Space)">
+        <span aria-hidden="true">▶</span> Play
+      </button>
+    } @else {
+      <button type="button" class="play-btn play-btn--stop" (click)="stopPlaying.emit()" title="Stop (Space)">
+        <span aria-hidden="true">■</span> {{ isCountingIn() ? 'Counting in…' : 'Stop' }}
+      </button>
+    }
+
+    <button type="button" class="ctl" (click)="restart.emit()" title="Restart this exercise (R)">
+      ↻ Restart
+    </button>
+
+    <button
+      type="button"
+      class="ctl ctl--toggle"
+      [class.ctl--on]="loopEnabled()"
+      [attr.aria-pressed]="loopEnabled()"
+      (click)="toggleLoop()"
+      title="Loop this exercise (Shift+L)"
+    >⟳ Loop</button>
+
+    <span class="bar__divider" aria-hidden="true"></span>
+
+    <label class="tempo">
+      <span class="tempo__label">Tempo</span>
+      <input
+        type="range"
+        min="25"
+        max="150"
+        step="5"
+        [value]="tempoPercent()"
+        [disabled]="isPlaying()"
+        (input)="onTempoInput($event)"
+        aria-label="Tempo as a percentage of the printed tempo"
+      />
+      <span class="tempo__value">{{ tempoPercent() }}% · {{ targetTempoBpm() }} bpm</span>
+    </label>
+
+    <button
+      type="button"
+      class="ctl ctl--toggle"
+      [class.ctl--on]="metronomeEnabled()"
+      [attr.aria-pressed]="metronomeEnabled()"
+      (click)="toggleMetronome()"
+      title="Metronome click"
+    >
+      <span
+        class="pulse"
+        [class.pulse--active]="metronomeEnabled()"
+        [attr.data-beat]="beatPulse()"
+        aria-hidden="true"
+      ></span>
+      Metronome
+    </button>
+
+    <div class="segmented" role="group" aria-label="Count-in bars">
+      <span class="segmented__label">Count-in</span>
+      @for (bars of countInOptions; track bars) {
+        <button
+          type="button"
+          class="segmented__option"
+          [class.segmented__option--active]="countInBars() === bars"
+          [attr.aria-pressed]="countInBars() === bars"
+          (click)="setCountIn(bars)"
+        >{{ countInLabel(bars) }}</button>
+      }
+    </div>
+
+    <span class="bar__divider" aria-hidden="true"></span>
+
+    <div class="segmented" role="group" aria-label="Hands">
+      @for (mode of handModes; track mode) {
+        <button
+          type="button"
+          class="segmented__option"
+          [class.segmented__option--active]="handMode() === mode"
+          [attr.aria-pressed]="handMode() === mode"
+          [disabled]="isPlaying() || !isHandModeAvailable(mode)"
+          (click)="selectHandMode(mode)"
+        >{{ handLabel(mode) }}</button>
+      }
+    </div>
+
+    <button
+      type="button"
+      class="ctl ctl--toggle"
+      [class.ctl--on]="guideTrackEnabled() && guideAvailable()"
+      [attr.aria-pressed]="guideTrackEnabled()"
+      [disabled]="!guideAvailable()"
+      [title]="guideAvailable()
+        ? 'Play the other hand along with you (Shift+G)'
+        : 'Available in hands-separate exercises'"
+      (click)="toggleGuideTrack()"
+    >♪ Guide</button>
+
+    @if (guideAvailable() && guideTrackEnabled()) {
+      <!-- The input's own aria-label names it; a visually-hidden <label> as well
+           would make a screen reader announce the control twice. -->
+      <input
+        class="guide-volume"
+        type="range"
+        min="0"
+        max="100"
+        step="5"
+        [value]="guideVolumePercent()"
+        (input)="onGuideVolumeInput($event)"
+        aria-label="Guide track volume"
+      />
+    }
+  </div>
+
+</header>

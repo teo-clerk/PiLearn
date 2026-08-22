@@ -1,5 +1,4 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { AlignmentCursorService } from './alignment-cursor.service';
 import { PracticeAudioService } from './practice-audio.service';
 import { PracticeSessionService } from './practice-session.service';
 
@@ -54,14 +53,16 @@ const DEFAULT_OCTAVE = 4;
  * timing — so timing is scored identically and a QWERTY attempt is directly comparable
  * to a keyboard one.
  *
- * The transport shortcuts (Space/R/L/G) are deliberately NOT part of this mapping and
- * are handled by the practice view; `KeyR`, `KeyL` and `KeyG` are absent above so the
- * two never fight over a keystroke.
+ * Transport shortcuts are handled by the practice view, not here. Note that `KeyL` and
+ * `KeyG` ARE piano keys in the map above — D and G — so the view binds loop and guide
+ * to Shift+L and Shift+G. (An earlier version of this comment claimed both were absent
+ * from the map, which was simply untrue and would have meant a learner using the
+ * computer keyboard as their instrument could never reach either toggle.) Space and R
+ * are unambiguous because neither is a piano key.
  */
 @Injectable({ providedIn: 'root' })
 export class PracticeQwertyService {
   private readonly session = inject(PracticeSessionService);
-  private readonly cursor = inject(AlignmentCursorService);
   private readonly audio = inject(PracticeAudioService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -178,11 +179,15 @@ export class PracticeQwertyService {
   private record(midi: number): void {
     if (!this.session.isPlaying()) return;
 
+    // Both numbers come from the transport. Deriving the expectation from
+    // `step.start_sec` directly — as this used to — mixed document time at the printed
+    // tempo with transport time including the count-in, so a perfectly placed note read
+    // as seconds early. `expectedOnsetSeconds()` is null when no transport is running,
+    // and the session then scores pitch alone.
+    const onsetSec = this.audio.expectedOnsetSeconds();
     const nowMs = this.audio.currentSeconds() * 1000;
-    const step = this.cursor.currentStep();
-    const expectedMs = step ? step.start_sec * 1000 : null;
 
-    this.session.recordNote(midi, nowMs, expectedMs);
+    this.session.recordNote(midi, nowMs, onsetSec === null ? null : onsetSec * 1000);
   }
 
   /**

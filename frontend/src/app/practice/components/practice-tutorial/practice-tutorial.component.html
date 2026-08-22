@@ -1,0 +1,73 @@
+<div class="backdrop" (click)="close.emit()">
+  <div
+    class="panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="tutorial-title"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="panel__head">
+      <h2 id="tutorial-title" class="panel__title">How to play</h2>
+      <button type="button" class="panel__close" aria-label="Close" (click)="close.emit()">×</button>
+    </header>
+
+    <!-- What the learner is doing right now, before any general explanation. This is
+         the question they clicked the button to answer. -->
+    <section class="now">
+      <span class="now__tag">Right now</span>
+      <h3 class="now__title">{{ explainer().title }}</h3>
+      <p class="now__body">{{ explainer().body }}</p>
+      <p class="now__goal"><strong>To move on:</strong> {{ criterionText() }}</p>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="Tutorial sections">
+      @for (slide of slides; track slide.title; let i = $index) {
+        <button
+          type="button"
+          role="tab"
+          class="tab"
+          [class.tab--active]="index() === i"
+          [attr.aria-selected]="index() === i"
+          (click)="goTo(i)"
+        >{{ slide.title }}</button>
+      }
+    </nav>
+
+    <section class="slide" [attr.aria-label]="current().title">
+      <p class="slide__lede">{{ current().lede }}</p>
+
+      <ul class="slide__points">
+        @for (point of current().points; track point) {
+          <li>{{ point }}</li>
+        }
+      </ul>
+
+      @if (current().keys; as rows) {
+        <table class="keys">
+          <tbody>
+            @for (row of rows; track row.keys) {
+              <tr>
+                <th scope="row"><kbd>{{ row.keys }}</kbd></th>
+                <td>{{ row.meaning }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+
+    <footer class="panel__foot">
+      <button type="button" class="foot-btn" [disabled]="isFirst()" (click)="previous()">
+        ‹ Back
+      </button>
+      <span class="panel__count">{{ index() + 1 }} / {{ slides.length }}</span>
+      @if (isLast()) {
+        <button type="button" class="foot-btn foot-btn--primary" (click)="close.emit()">
+          Start practising
+        </button>
+      } @else {
+        <button type="button" class="foot-btn foot-btn--primary" (click)="next()">Next ›</button>
+      }
+    </footer>
+  </div>
+</div>

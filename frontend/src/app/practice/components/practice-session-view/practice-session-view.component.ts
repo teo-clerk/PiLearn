@@ -9,12 +9,12 @@ import {
   inject,
   input,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { HostListener } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from '../../../account/services/auth.service';
-import type { HandMode } from '../../../core/score/score-document.model';
 import { ScoreDocumentService } from '../../../core/score/score-document.service';
 import { AlignmentCursorService } from '../../services/alignment-cursor.service';
 import { PracticeAudioService } from '../../services/practice-audio.service';
@@ -22,23 +22,21 @@ import { PracticeQwertyService } from '../../services/practice-qwerty.service';
 import { PracticeMidiService } from '../../services/practice-midi.service';
 import { PracticeSessionService } from '../../services/practice-session.service';
 import { WaitGateService } from '../../services/wait-gate.service';
+import { PracticeFeedbackService } from '../../services/practice-feedback.service';
 import { UserProfileService } from '../../../core/profile/user-profile.service';
 import { MyScoresService } from '../../../library/services/my-scores.service';
 import { wantsNoteNames } from '../../../core/profile/user-profile.model';
-import { PracticeHeaderComponent } from '../practice-header/practice-header.component';
+import { PracticeControlBarComponent } from '../practice-control-bar/practice-control-bar.component';
+import { StageStripComponent } from '../stage-strip/stage-strip.component';
 import {
   type ChunkRange,
   ScoreViewerComponent,
 } from '../score-viewer/score-viewer.component';
 import { AttemptSummaryComponent } from '../attempt-summary/attempt-summary.component';
-import { GuestBannerComponent } from '../guest-banner/guest-banner.component';
-import {
-  type InputSource,
-  InputSourceSelectorComponent,
-} from '../input-source-selector/input-source-selector.component';
+import type { InputSource } from '../input-source-selector/input-source-selector.component';
 import { type HudNote, NoteHudComponent } from '../note-hud/note-hud.component';
-import { PracticeTourComponent } from '../practice-tour/practice-tour.component';
-import { StageGuideComponent } from '../stage-guide/stage-guide.component';
+import { HitFeedbackComponent } from '../hit-feedback/hit-feedback.component';
+import { PracticeTutorialComponent } from '../practice-tutorial/practice-tutorial.component';
 import { VirtualKeyboardComponent } from '../virtual-keyboard/virtual-keyboard.component';
 import { midiToName } from '../virtual-keyboard/keyboard-geometry';
 
@@ -56,15 +54,14 @@ import { midiToName } from '../virtual-keyboard/keyboard-geometry';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    PracticeHeaderComponent,
+    PracticeControlBarComponent,
+    StageStripComponent,
     ScoreViewerComponent,
     VirtualKeyboardComponent,
     AttemptSummaryComponent,
-    GuestBannerComponent,
-    InputSourceSelectorComponent,
-    StageGuideComponent,
     NoteHudComponent,
-    PracticeTourComponent,
+    HitFeedbackComponent,
+    PracticeTutorialComponent,
   ],
   templateUrl: './practice-session-view.component.html',
   styleUrl: './practice-session-view.component.css',
@@ -80,6 +77,7 @@ export class PracticeSessionViewComponent {
   private readonly qwerty = inject(PracticeQwertyService);
   readonly session = inject(PracticeSessionService);
   private readonly waitGate = inject(WaitGateService);
+  private readonly feedback = inject(PracticeFeedbackService);
   private readonly profileService = inject(UserProfileService);
   private readonly myScores = inject(MyScoresService);
 
@@ -101,17 +99,17 @@ export class PracticeSessionViewComponent {
   private readonly isSignedIn = toSignal(inject(AuthService).isLoggedIn, {
     initialValue: false,
   });
-  private readonly guestBannerDismissed = signal(false);
-  readonly showGuestBanner = computed(
-    () => !this.isSignedIn() && !this.guestBannerDismissed(),
-  );
+  readonly isGuest = computed(() => !this.isSignedIn());
 
-  dismissGuestBanner(): void {
-    this.guestBannerDismissed.set(true);
-  }
-
-  /** First-run tour. Suppressed during SSR and for anyone who has already seen it. */
-  readonly showTour = signal(!PracticeTourComponent.hasCompleted(inject(PLATFORM_ID)));
+  /**
+   * The on-demand tutorial.
+   *
+   * Replaces the first-run guided tour that opened by itself. A panel that appears
+   * over the surface before the learner has done anything is one more thing to
+   * dismiss; the same content behind a "How to play" button is there when it is
+   * wanted and absent when it is not.
+   */
+  readonly showTutorial = signal(false);
   readonly beatPulse = this.audio.beatPulse;
 
   readonly document = this.scoreService.document;
@@ -151,25 +149,21 @@ export class PracticeSessionViewComponent {
   });
 
   /**
-   * Recently wrong notes.
+   * Keys flashing red or green right now.
    *
-   * Kept as a small rolling set rather than every wrong note of the attempt: the
-   * keyboard shows what just went wrong, and leaving old mistakes lit turns the whole
-   * keyboard red within a bar.
+   * Time-bounded by `PracticeFeedbackService` rather than "the last eight notes".
+   * The rolling-window version left a mistake lit until eight more notes had been
+   * played, which at a beginner's tempo is most of a bar — long enough that the red
+   * key no longer referred to anything the learner could remember doing.
    */
-  readonly errorNotes = computed<number[]>(() => {
-    const notes = this.session.played();
-    const recent = notes.slice(-8);
-    return recent.filter((n) => n.verdict === 'WRONG').map((n) => n.midi);
-  });
+  readonly errorNotes = this.feedback.wrongFlash;
+  readonly correctNotes = this.feedback.correctFlash;
 
   readonly lastResult = this.session.lastResult;
   readonly isPlaying = this.session.isPlaying;
   readonly stageCleared = this.session.stageCleared;
   readonly loopEnabled = this.session.loopEnabled;
   readonly handMode = this.session.handMode;
-
-  readonly handModes: readonly HandMode[] = ['LEFT', 'BOTH', 'RIGHT'];
 
   /**
    * Active input mode.
@@ -178,6 +172,16 @@ export class PracticeSessionViewComponent {
    * it upgrades to MIDI automatically once a device appears.
    */
   readonly inputSource = signal<InputSource>('TOUCH');
+
+  /**
+   * Whether the learner has picked an input themselves.
+   *
+   * Once they have, we stop second-guessing them. The auto-upgrade below used to fire
+   * on every change to `inputSource`, so choosing "Click / touch" with a MIDI device
+   * connected was reverted to MIDI within the same tick — the pill looked dead because
+   * its effect was undone before it could render.
+   */
+  private readonly inputChosenByLearner = signal(false);
 
   readonly midiSupported = signal(
     typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator,
@@ -190,12 +194,7 @@ export class PracticeSessionViewComponent {
     this.showKeyHints() ? this.qwerty.keyLabels() : new Map<number, string>(),
   );
 
-  /** Phases the learner has dismissed the explainer for, this session. */
-  private readonly dismissedGuides = signal<ReadonlySet<string>>(new Set());
   readonly stagePhase = this.session.stagePhase;
-  readonly showStageGuide = computed(
-    () => !this.dismissedGuides().has(this.stagePhase()),
-  );
 
   readonly runsRemaining = computed(() => {
     const criterion = this.session.criterion();
@@ -229,7 +228,6 @@ export class PracticeSessionViewComponent {
   readonly audioBlocked = this.audio.audioBlocked;
 
   readonly guideTrackEnabled = this.audio.guideTrackEnabled;
-  readonly guideVolume = this.audio.guideVolume;
   readonly isCountingIn = this.audio.isCountingIn;
 
   /**
@@ -240,8 +238,6 @@ export class PracticeSessionViewComponent {
    * harder to learn than one that greys out.
    */
   readonly guideAvailable = computed(() => this.session.handMode() !== 'BOTH');
-
-  readonly guideVolumePercent = computed(() => Math.round(this.guideVolume() * 100));
 
   // ── Beginner aids ──────────────────────────────────────────────────────────
 
@@ -313,11 +309,30 @@ export class PracticeSessionViewComponent {
       queueMicrotask(() => this.bootstrap());
     }
 
-    // Prefer real hardware the moment it is available — someone who plugs in a
-    // keyboard should not have to find a setting.
+    // Prefer real hardware the moment it appears — someone who plugs in a keyboard
+    // should not have to find a setting. But only until the learner expresses a
+    // preference: an explicit choice outranks our guess, and `untracked` keeps the
+    // effect from re-running on its own write.
     effect(() => {
-      if (this.midi.hasDevice() && this.inputSource() === 'TOUCH') {
-        this.inputSource.set('MIDI');
+      const hasDevice = this.midi.hasDevice();
+      untracked(() => {
+        if (hasDevice && !this.inputChosenByLearner() && this.inputSource() === 'TOUCH') {
+          this.applyInputSource('MIDI');
+        }
+      });
+    });
+
+    // Sound the miss.
+    //
+    // Driven from the feedback signal rather than from the three input handlers, for
+    // the same reason the visual flash is: every input path already funnels through
+    // `recordNote`, and a copy per handler is a copy that drifts. Reading `latest()`
+    // is enough to make this effect depend on it — each press carries a new id, so a
+    // wrong note repeated twice fires twice.
+    effect(() => {
+      const hit = this.feedback.latest();
+      if (hit && !hit.correct) {
+        this.audio.playErrorCue();
       }
     });
 
@@ -459,6 +474,12 @@ export class PracticeSessionViewComponent {
   }
 
   selectInputSource(source: InputSource): void {
+    this.inputChosenByLearner.set(true);
+    this.applyInputSource(source);
+  }
+
+  /** Switch input, wiring the computer keyboard up or down to match. */
+  private applyInputSource(source: InputSource): void {
     this.inputSource.set(source);
     if (source === 'QWERTY') {
       this.qwerty.enable();
@@ -471,18 +492,12 @@ export class PracticeSessionViewComponent {
     this.qwerty.shiftOctave(delta);
   }
 
-  onTourCompleted(): void {
-    this.showTour.set(false);
+  openTutorial(): void {
+    this.showTutorial.set(true);
   }
 
-  /** Re-run the tour from the header's Help button. */
-  restartTour(): void {
-    PracticeTourComponent.reset(this.platformId);
-    this.showTour.set(true);
-  }
-
-  dismissStageGuide(phase: string): void {
-    this.dismissedGuides.update((set) => new Set([...set, phase]));
+  closeTutorial(): void {
+    this.showTutorial.set(false);
   }
 
   /** A drag that ended off the keyboard — clear every on-screen held note. */
@@ -495,11 +510,6 @@ export class PracticeSessionViewComponent {
 
   toggleGuideTrack(): void {
     this.audio.setGuideTrackEnabled(!this.guideTrackEnabled());
-  }
-
-  onGuideVolumeInput(event: Event): void {
-    const value = Number((event.target as HTMLInputElement).value);
-    if (Number.isFinite(value)) this.audio.setGuideVolume(value / 100);
   }
 
   /**
@@ -515,12 +525,31 @@ export class PracticeSessionViewComponent {
    */
   @HostListener('document:keydown', ['$event'])
   onKeydown(event: KeyboardEvent): void {
-    if (this.isBootstrapping() || this.showSummary()) return;
+    if (this.isBootstrapping()) return;
 
     const target = event.target as HTMLElement | null;
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+
+    // Escape is checked before anything else, including the summary guard: it is the
+    // way out of an overlay, so it cannot be gated on no overlay being open.
+    if (event.key === 'Escape') {
+      if (this.showTutorial()) {
+        event.preventDefault();
+        this.closeTutorial();
+      }
+      return;
+    }
+
+    if (this.showTutorial() || this.showSummary()) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+    // "?" needs Shift on most layouts, so it never collides with a piano key.
+    if (event.key === '?') {
+      event.preventDefault();
+      this.openTutorial();
+      return;
+    }
 
     // Shift means "this is a command, not a note", which is what lets L and G stay
     // bound to loop and guide even though both are piano keys.
@@ -562,20 +591,6 @@ export class PracticeSessionViewComponent {
 
   toggleLoop(): void {
     this.session.setLoop(!this.loopEnabled());
-  }
-
-  selectHandMode(mode: HandMode): void {
-    // Hand mode is a property of the stage, so switching means moving to the stage in
-    // this chunk that uses it. Overriding it in place would silently diverge from the
-    // criterion the attempt is scored against.
-    const chunk = this.session.currentChunk();
-    if (!chunk) return;
-
-    const target = this.session
-      .allStages()
-      .find((s) => s.chunk.ordinal === chunk.ordinal && s.stage.handMode === mode);
-
-    if (target) this.session.goToStage(target.globalIndex);
   }
 
   private expectedNoteCountForChunk(): number {
@@ -626,9 +641,16 @@ export class PracticeSessionViewComponent {
     this.audio.playLearnerNote(event.midi);
 
     if (this.session.isPlaying()) {
-      // No expected-onset argument: an on-screen click has no meaningful timing to
-      // score, so it counts for pitch and is left out of the timing statistics.
-      this.session.recordNote(event.midi, performance.now(), null);
+      // The same clock and the same expectation as QWERTY and hardware MIDI. Passing
+      // `null` here, as this used to, made every click score CORRECT regardless of when
+      // it landed — a flat 100% that measured nothing, and which disagreed with the
+      // other two inputs on the identical performance.
+      const onsetSec = this.audio.expectedOnsetSeconds();
+      this.session.recordNote(
+        event.midi,
+        this.audio.currentSeconds() * 1000,
+        onsetSec === null ? null : onsetSec * 1000,
+      );
     }
   }
 

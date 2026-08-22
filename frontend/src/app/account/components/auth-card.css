@@ -1,0 +1,255 @@
+/* Shared shell for the two authentication screens.
+   One stylesheet rather than two copies: login and register are the same card with a
+   different body, and the previous split let them drift — login carried the legacy
+   `.page-title` banner while register did not. */
+
+:host {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 1rem;
+}
+
+.auth {
+  width: 100%;
+  max-width: 26rem;
+}
+
+.auth__brand {
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+
+.auth__wordmark {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text, #f4f4f5);
+}
+
+.auth__wordmark span {
+  color: var(--color-accent, #10b981);
+}
+
+.auth__tagline {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--color-text-faint, #71717a);
+}
+
+.auth__card {
+  padding: 1.75rem;
+  border: 1px solid var(--color-border, #35353b);
+  border-radius: 1rem;
+  background: var(--color-surface, #18181b);
+  box-shadow: 0 18px 45px rgb(0 0 0 / 40%);
+}
+
+/* ── Login / Register toggle ──────────────────────────────────────────────── */
+
+.auth__toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  margin-bottom: 1.5rem;
+  border-radius: 0.625rem;
+  background: var(--color-surface-sunken, #0c0c0e);
+}
+
+.auth__toggle-option {
+  padding: 0.5rem;
+  border-radius: 0.4375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  color: var(--color-text-muted, #a1a1aa);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.auth__toggle-option:hover {
+  color: var(--color-text, #f4f4f5);
+}
+
+.auth__toggle-option--active {
+  background: var(--color-surface-raised, #232327);
+  color: var(--color-text, #f4f4f5);
+}
+
+/* ── Fields ───────────────────────────────────────────────────────────────── */
+
+.field {
+  margin-bottom: 1.125rem;
+}
+
+.field__label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-muted, #a1a1aa);
+}
+
+.field__input {
+  width: 100%;
+  padding: 0.625rem 0.8125rem;
+  border: 1px solid var(--color-border, #35353b);
+  border-radius: 0.5rem;
+  background: var(--color-surface-sunken, #0c0c0e);
+  color: var(--color-text, #f4f4f5);
+  font-size: 0.9375rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field__input::placeholder {
+  color: var(--color-text-faint, #71717a);
+}
+
+.field__input:focus {
+  outline: none;
+  border-color: var(--color-accent, #10b981);
+  box-shadow: 0 0 0 3px rgb(16 185 129 / 18%);
+}
+
+.field__input--invalid {
+  border-color: var(--color-wrong, #ef4444);
+}
+
+.field__error {
+  margin-top: 0.375rem;
+  font-size: 0.8125rem;
+  color: #fca5a5;
+}
+
+/* ── Password strength ────────────────────────────────────────────────────── */
+
+.strength {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+
+.strength__bar {
+  flex: 1;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--color-border, #35353b);
+  transition: background-color 0.2s ease;
+}
+
+.strength__bar--weak { background: var(--color-wrong, #ef4444); }
+.strength__bar--medium { background: var(--color-warn, #f59e0b); }
+.strength__bar--strong { background: var(--color-correct, #22c55e); }
+
+.strength__label {
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--color-text-faint, #71717a);
+}
+
+/* ── Actions ──────────────────────────────────────────────────────────────── */
+
+.auth__submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.6875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--color-accent, #10b981);
+  color: var(--color-accent-contrast, #04231a);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.auth__submit:hover:not(:disabled) {
+  background: var(--color-accent-strong, #34d399);
+}
+
+.auth__submit:disabled {
+  cursor: not-allowed;
+  background: var(--color-surface-raised, #232327);
+  color: var(--color-text-faint, #71717a);
+}
+
+.auth__submit:focus-visible,
+.auth__toggle-option:focus-visible {
+  outline: 2px solid var(--color-accent, #10b981);
+  outline-offset: 2px;
+}
+
+.auth__spinner {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: auth-spin 0.7s linear infinite;
+}
+
+@keyframes auth-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Alert ────────────────────────────────────────────────────────────────── */
+
+.auth__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  padding: 0.6875rem 0.8125rem;
+  border: 1px solid #7f1d1d;
+  border-radius: 0.5rem;
+  background: #2a1214;
+  color: #fca5a5;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.auth__alert-dismiss {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.auth__alert-dismiss:hover { opacity: 1; }
+
+/* ── Footer ───────────────────────────────────────────────────────────────── */
+
+.auth__footnote {
+  margin-top: 1.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--color-text-faint, #71717a);
+}
+
+.auth__footnote a {
+  color: var(--color-accent-strong, #34d399);
+  text-decoration: none;
+}
+
+.auth__footnote a:hover { text-decoration: underline; }
+
+@media (prefers-reduced-motion: reduce) {
+  .field__input,
+  .auth__submit,
+  .auth__toggle-option,
+  .strength__bar {
+    transition: none;
+  }
+  .auth__spinner { animation: none; }
+}

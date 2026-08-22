@@ -23,6 +23,11 @@ export class PlayerAudioService implements OnDestroy {
   private initSoundFontPromise?: Promise<void>;
   private startPromise?: Promise<void>;
   private metronomTimeouts: Set<ReturnType<typeof setTimeout>> = new Set();
+  /** Single output stage for everything the synth produces. */
+  private masterGain?: GainNode;
+
+  /** Unity. Named so the one place that sets the app's output level is findable. */
+  private static readonly MASTER_GAIN = 1;
   private destroyRef = inject(DestroyRef);
   private soundFontAbortController?: AbortController;
 
@@ -65,15 +70,75 @@ export class PlayerAudioService implements OnDestroy {
     return () => context.removeEventListener('statechange', listener);
   }
 
-  /** Resume a suspended context. Must be called from within a user gesture. */
+  /**
+   * Resume a suspended context. Must be called from within a user gesture.
+   *
+   * Order matters, and it used to be wrong: the soundfont was fetched first, and
+   * awaiting several megabytes of network spends the user gesture, so the `Tone.start()`
+   * that followed was no longer inside one and the browser could refuse it. The context
+   * existed and was suspended, the transport therefore never advanced, and everything
+   * driven by the transport — the metronome, the guide track — was silent while notes
+   * played directly from an input handler were fine.
+   *
+   * Tone's context exists from module load, so it can be resumed immediately, before
+   * anything is awaited.
+   */
   async unlock(): Promise<void> {
+    const context = this.ensureSharedContext();
+    if (context.state === 'suspended') {
+      await context.resume();
+    }
+    await Tone.start();
+
     if (!this.spessasynth) {
       await this.initSoundFont();
     }
-    if (this.audioContext?.state === 'suspended') {
-      await this.audioContext.resume();
+  }
+
+  /**
+   * One AudioContext for the whole app, shared with Tone.
+   *
+   * The synth and the transport used to run on separate contexts: `new AudioContext()`
+   * here, and whatever Tone made for itself on import. That is why the metronome and
+   * the guide track were silent while the learner's own notes played perfectly — notes
+   * are sounded directly from an input handler on THIS context, which a click had
+   * unlocked, whereas everything else is scheduled by a transport on a context that
+   * had never been resumed and so never advanced. `isAudioBlocked()` inspected this
+   * context and cheerfully reported that all was well.
+   *
+   * Tone is moved onto the synth's context rather than the reverse: Tone wraps its own
+   * context in a ponyfill, and `new AudioWorkletNode(ponyfilledContext)` fails the
+   * browser's native type check outright.
+   */
+  private ensureSharedContext(): AudioContext {
+    if (!this.audioContext) {
+      this.audioContext = new AudioContext();
+      Tone.setContext(new Tone.Context(this.audioContext));
     }
-    await Tone.start();
+    return this.audioContext;
+  }
+
+  /**
+   * Play a metronome click at a precise moment on the audio clock.
+   *
+   * The synth can only sound a note immediately, but Tone's transport calls back early
+   * by its lookahead — so firing on arrival puts every click roughly 100ms ahead of the
+   * beat it marks. Deferring by the remaining wall time lands it on the beat. This is
+   * only meaningful because the synth and the transport now share one context: before
+   * that, `time` and `currentTime` came from different clocks and were not comparable.
+   */
+  playMetronomeClickAt(isStrong: boolean, time: number): void {
+    const delayMs = (time - (this.audioContext?.currentTime ?? time)) * 1000;
+    if (delayMs <= 4) {
+      this.playMetronomeClick(isStrong);
+      return;
+    }
+
+    const timeoutId = setTimeout(() => {
+      this.metronomTimeouts.delete(timeoutId);
+      this.playMetronomeClick(isStrong);
+    }, delayMs);
+    this.metronomTimeouts.add(timeoutId);
   }
 
   getTransportSeconds(): number {
@@ -95,10 +160,18 @@ export class PlayerAudioService implements OnDestroy {
     }
 
     this.initSoundFontPromise = (async () => {
-      this.audioContext = this.audioContext ?? new AudioContext();
-      await this.audioContext.audioWorklet.addModule("/assets/soundfonts/spessasynth_processor.min.js");
-      this.spessasynth = new WorkletSynthesizer(this.audioContext);
-      this.spessasynth.connect(this.audioContext.destination);
+      const context = this.ensureSharedContext();
+      await context.audioWorklet.addModule("/assets/soundfonts/spessasynth_processor.min.js");
+      this.spessasynth = new WorkletSynthesizer(context);
+
+      // Everything audible passes one explicit output stage. Tone's own destination
+      // lives on this same context now, so this gain and `Tone.getDestination()` feed
+      // the identical hardware output; the node is here so there is one findable place
+      // that sets the app's level.
+      this.masterGain = context.createGain();
+      this.masterGain.gain.value = PlayerAudioService.MASTER_GAIN;
+      this.spessasynth.connect(this.masterGain);
+      this.masterGain.connect(context.destination);
 
       // Use AbortController to cancel fetch if service is destroyed
       this.soundFontAbortController = new AbortController();
@@ -258,15 +331,17 @@ export class PlayerAudioService implements OnDestroy {
     transport.stop();
     transport.position = 0;
     this.clearSchedule();
-    
+
     // Clear all metronome timeouts
     for (const timeoutId of this.metronomTimeouts) {
       clearTimeout(timeoutId);
     }
     this.metronomTimeouts.clear();
-    
-    // Cancel draw
-    draw.dispose();
+
+    // Cancel, never dispose. `Tone.getDraw()` is a per-context singleton shared with
+    // every other service; disposing it here tore down the draw loop for the whole
+    // application, so anything scheduled after the first stop() silently never ran.
+    // ngOnDestroy below already carries this warning — stop() simply did not heed it.
     draw.cancel();
   }
 
@@ -309,6 +384,25 @@ export class PlayerAudioService implements OnDestroy {
    */
   schedule(callback: (time: number) => void, time: number): void {
     Tone.getTransport().schedule(callback, time);
+  }
+
+  /**
+   * Schedule a repeating callback on the transport.
+   *
+   * Preferred over `setInterval` for anything that must stay in time with the music:
+   * the transport clock is the same one the notes are scheduled against, and it does
+   * not get throttled when the tab loses focus. Cleared by `clearSchedule()` along
+   * with every other transport event.
+   *
+   * @param interval seconds between fires
+   * @param startTime seconds from the transport's zero
+   */
+  scheduleRepeat(
+    callback: (time: number) => void,
+    interval: number,
+    startTime = 0,
+  ): void {
+    Tone.getTransport().scheduleRepeat(callback, interval, startTime);
   }
 
   /**
@@ -505,7 +599,14 @@ export class PlayerAudioService implements OnDestroy {
     this.spessasynth?.programChange(PlayerAudioService.GUIDE_CHANNEL, program);
   }
 
-  playMetronomeClick(isStrong: boolean, velocity: number=43): void {
+  /**
+   * A metronome tick.
+   *
+   * Velocity was 43 of 127 — about a third — which on a soundfont whose metronome
+   * samples are already quiet came out as effectively silent against the piano. The
+   * downbeat is stronger than the offbeat so a learner can hear where the bar starts.
+   */
+  playMetronomeClick(isStrong: boolean, velocity: number = isStrong ? 110 : 88): void {
     const note = isStrong ? 34 : 33;   // 34 = Metronome Bell, 33 = Metronome Click
     this.spessasynth?.noteOn(9, note, velocity);
     this.midiService.pressDrum(note, velocity/127);
@@ -520,9 +621,34 @@ export class PlayerAudioService implements OnDestroy {
 
 
   /**
+   * A short, quiet cue for a wrong note.
+   *
+   * Deliberately percussive rather than a pitched "wrong" chord: the learner is already
+   * hearing the note they played, and layering a second pitch on top muddies what they
+   * just did. A dry side-stick reads as "not that" without competing musically.
+   *
+   * Channel 9 is GM percussion, the same channel as the metronome, so it inherits a
+   * drum kit that every soundfont provides.
+   */
+  playErrorCue(velocity = 28): void {
+    const SIDE_STICK = 37;
+    this.spessasynth?.noteOn(9, SIDE_STICK, velocity);
+    const timeoutId = setTimeout(() => {
+      this.spessasynth?.noteOff(9, SIDE_STICK);
+      this.metronomTimeouts.delete(timeoutId);
+    }, 60);
+    this.metronomTimeouts.add(timeoutId);
+  }
+
+  /**
    * Décompte de mesure précis avant le départ, basé sur Tone.Transport
    */
-  startCountIn(bar: number, timeSigEvent: TimeSignatureEvent, bpm: number): number {
+  startCountIn(
+    bar: number,
+    timeSigEvent: TimeSignatureEvent,
+    bpm: number,
+    withOngoingMetronome = true,
+  ): number {
     let offset = 0;
     const [numerator, denominator] = timeSigEvent?.timeSignature || [4, 4];
 
@@ -558,8 +684,15 @@ export class PlayerAudioService implements OnDestroy {
     }
 
     offset = totalCountInBeats * stepSeconds;
-    // metronome all allong
-    if (this.state.playConfiguration.useMetronome) {
+
+    // The ongoing click after the count-in.
+    //
+    // `withOngoingMetronome` exists because the practice surface schedules its own,
+    // driven by ITS metronome toggle. With both running the learner heard two clicks
+    // slightly out of phase, or — when the legacy flag disagreed with the practice
+    // toggle — none at all from the source they had just switched on. Ownership is now
+    // explicit at the call site instead of being decided by unrelated legacy state.
+    if (withOngoingMetronome && this.state.playConfiguration.useMetronome) {
       let beatInBar = 0;
       transport.scheduleRepeat((_time: number) => {
         const currentBeat = beatInBar;

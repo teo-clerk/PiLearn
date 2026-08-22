@@ -1,62 +1,78 @@
-<article class="main-article">
-  <div class="page-title">Login</div>
+<div class="auth">
+  <div class="auth__brand">
+    <div class="auth__wordmark">Pi<span>Learn</span></div>
+    <p class="auth__tagline">Sheet music in, practice plan out.</p>
+  </div>
 
-  <section class="main-section">
-    <div class="flex justify-center items-center h-full">
-      <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="card-secondary w-full max-w-sm">
-        <h2 class="card-secondary-title text-center">Welcome Back</h2>
+  <div class="auth__card">
+    <!-- Login and register are two routes, so the toggle navigates rather than
+         swapping a form in place — the URL stays honest about which one you are on
+         and the back button works. -->
+    <nav class="auth__toggle" aria-label="Authentication">
+      <span class="auth__toggle-option auth__toggle-option--active" aria-current="page">
+        Sign in
+      </span>
+      <a class="auth__toggle-option" routerLink="/account/create">Create account</a>
+    </nav>
 
-        <!-- Error message -->
-        @if (errorMessage) {
-          <div class="alert-error mb-4" (click)="clearError()">
-            {{ errorMessage }}
-            <button type="button" class="float-right font-bold cursor-pointer">×</button>
-          </div>
+    @if (errorMessage) {
+      <div class="auth__alert" role="alert">
+        <span>{{ errorMessage }}</span>
+        <button
+          type="button"
+          class="auth__alert-dismiss"
+          aria-label="Dismiss error"
+          (click)="clearError()"
+        >×</button>
+      </div>
+    }
+
+    <form [formGroup]="loginForm" (ngSubmit)="onSubmit()">
+      <div class="field">
+        <label class="field__label" for="email">Email</label>
+        <input
+          id="email"
+          type="email"
+          class="field__input"
+          [class.field__input--invalid]="loginForm.get('email')?.invalid && loginForm.get('email')?.touched"
+          formControlName="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+        />
+        @if (loginForm.get('email')?.invalid && loginForm.get('email')?.touched) {
+          <p class="field__error">Enter the email you signed up with.</p>
         }
+      </div>
 
-        <div class="mb-4">
-          <label for="email" class="block text-sm font-medium mb-2">email</label>
-          <input type="text" id="email" formControlName="email"
-            class="input-field w-full"
-            placeholder="Enter your email">
-          @if (loginForm.get('email')?.invalid && loginForm.get('email')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              email is required.
-            </div>
-          }
-        </div>
+      <div class="field">
+        <label class="field__label" for="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          class="field__input"
+          [class.field__input--invalid]="loginForm.get('password')?.invalid && loginForm.get('password')?.touched"
+          formControlName="password"
+          autocomplete="current-password"
+          placeholder="••••••••"
+        />
+        @if (loginForm.get('password')?.invalid && loginForm.get('password')?.touched) {
+          <p class="field__error">Your password is required.</p>
+        }
+      </div>
 
-        <div class="mb-6">
-          <label for="password" class="block text-sm font-medium mb-2">Password</label>
-          <input type="password" id="password" formControlName="password"
-            class="input-field w-full"
-            placeholder="Enter your password">
-          @if (loginForm.get('password')?.invalid && loginForm.get('password')?.touched) {
-            <div
-              class="text-error text-sm mt-1">
-              Password is required.
-            </div>
-          }
-        </div>
+      <button type="submit" class="auth__submit" [disabled]="loginForm.invalid || isLoading">
+        @if (isLoading) {
+          <span class="auth__spinner" aria-hidden="true"></span>
+          <span>Signing in…</span>
+        } @else {
+          <span>Sign in</span>
+        }
+      </button>
+    </form>
 
-        <button type="submit" [disabled]="loginForm.invalid || isLoading"
-          class="btn-primary w-full">
-          @if (!isLoading) {
-            <span>Login</span>
-          }
-          @if (isLoading) {
-            <span class="flex items-center justify-center">
-              <span class="spinner h-5 w-5 border-2 -ml-1 mr-3"></span>
-              Logging in...
-            </span>
-          }
-        </button>
-
-        <div class="text-center mt-4">
-          <a routerLink="/account/create" class="link-primary">Don't have an account? Create one</a>
-        </div>
-      </form>
-    </div>
-  </section>
-</article>
+    <p class="auth__footnote">
+      You do not need an account to practise — uploads work as a guest and stay on this
+      device. Signing in is what makes your progress follow you.
+    </p>
+  </div>
+</div>

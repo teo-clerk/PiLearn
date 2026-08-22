@@ -71,7 +71,11 @@ export interface HudNote {
   `,
   styles: [
     `
-      :host { display: block; pointer-events: none; }
+      /* inline-block, not block. As a block child of the shrink-to-fit
+         \`.hud-anchor\` (absolutely positioned with only \`right\` set) it took the
+         full available width back to the score's left edge, so the pill inside it
+         laid out from the far right and ran off the screen. */
+      :host { display: inline-block; pointer-events: none; }
 
       .hud {
         display: inline-flex; align-items: center; gap: 0.7rem;

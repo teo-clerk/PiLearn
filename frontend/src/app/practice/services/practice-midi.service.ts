@@ -1,6 +1,5 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
 import { MidiServiceService } from '../../shared/services/midi-service.service';
-import { AlignmentCursorService } from './alignment-cursor.service';
 import { PracticeAudioService } from './practice-audio.service';
 import { type NoteVerdict, PracticeSessionService } from './practice-session.service';
 
@@ -24,7 +23,6 @@ export interface LiveNoteEvent {
 export class PracticeMidiService {
   private readonly midi = inject(MidiServiceService);
   private readonly session = inject(PracticeSessionService);
-  private readonly cursor = inject(AlignmentCursorService);
   private readonly audio = inject(PracticeAudioService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -39,17 +37,6 @@ export class PracticeMidiService {
 
   /** True when at least one MIDI input is connected and enabled. */
   readonly hasDevice = computed(() => this.isListeningState());
-
-  /**
-   * The onset the current step is scheduled at, in transport seconds.
-   *
-   * Recomputed per step rather than cached: the step changes on every cursor advance,
-   * and a stale value would bias every deviation measurement in the same direction.
-   */
-  private expectedOnsetSeconds(): number | null {
-    const step = this.cursor.currentStep();
-    return step ? step.start_sec : null;
-  }
 
   constructor() {
     // `midiEvent` is a signal, so this reacts without a subscription to unwind.
@@ -99,8 +86,10 @@ export class PracticeMidiService {
       return;
     }
 
+    // The same two numbers the QWERTY and on-screen paths use, from the same clock, so
+    // an attempt on hardware is directly comparable to one on the computer keyboard.
     const nowSec = this.audio.isReady() ? this.currentTransportSeconds() : null;
-    const expectedSec = this.expectedOnsetSeconds();
+    const expectedSec = this.audio.expectedOnsetSeconds();
 
     const nowMs = nowSec !== null ? nowSec * 1000 : eventTimeMs;
     const expectedMs = expectedSec !== null && nowSec !== null ? expectedSec * 1000 : null;

@@ -1,0 +1,13 @@
+@if (label() || hint()) {
+  <div class="stage-strip" [class.stage-strip--waiting]="waiting()">
+    @if (label(); as text) {
+      <span class="stage-strip__label">{{ text }}</span>
+    }
+    @if (hint(); as text) {
+      <span class="stage-strip__hint">{{ text }}</span>
+    }
+    @if (waiting()) {
+      <span class="stage-strip__badge" role="status">Waiting for you</span>
+    }
+  </div>
+}

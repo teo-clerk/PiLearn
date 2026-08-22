@@ -1,0 +1,382 @@
+/* One bar, three dense rows, plus a contextual strip.
+
+   Sizing is deliberately tight: this replaced six stacked elements that between them
+   took roughly 40% of the viewport, and the whole point of the consolidation is to
+   give that space back to the sheet music. Rows are ~2.25rem, so the bar costs about
+   8rem total instead of 22. */
+
+/* Local aliases for the app tokens.
+   Declared once here instead of repeating `var(--color-x, #hex)` at every use: the
+   fallback hex appeared about sixty times in this file, which on its own pushed the
+   component past the 6 kB style budget. One declaration per token also means a theme
+   change has one place to look. */
+:host {
+  --c-sunk: var(--color-surface-sunken, #0c0c0e);
+  --c-raise: var(--color-surface-raised, #232327);
+  --c-surf: var(--color-surface, #18181b);
+  --c-edge2: var(--color-border-strong, #4b4b53);
+  --c-edge: var(--color-border, #35353b);
+  --c-dim: var(--color-text-muted, #a1a1aa);
+  --c-faint: var(--color-text-faint, #71717a);
+  --c-fg: var(--color-text, #f4f4f5);
+  --c-acc2: var(--color-accent-strong, #34d399);
+  --c-on-acc: var(--color-accent-contrast, #04231a);
+  --c-acc: var(--color-accent, #10b981);
+  --c-ok: var(--color-correct, #22c55e);
+  --c-bad: var(--color-wrong, #ef4444);
+  --c-warn: var(--color-warn, #f59e0b);
+
+  /* Motion duration. Zeroed under reduced-motion below, so no rule has to be
+     repeated there and nothing added later can be forgotten. */
+  --t: 0.15s;
+  /* Accent at hairline strength, for borders that should read as active without
+     competing with the fill they enclose. */
+  --c-acc-edge: color-mix(in srgb, var(--c-acc) 45%, transparent);
+
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--c-surf);
+  border-bottom: 1px solid var(--c-edge);
+}
+
+.bar__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.875rem;
+  min-height: 2.375rem;
+}
+
+.bar__row + .bar__row {
+  border-top: 1px solid var(--c-edge);
+}
+
+/* Rows 2 and 3 carry more controls than a narrow window can hold. Wrapping rather
+   than scrolling keeps every control reachable without a horizontal gesture. */
+.bar__row--exercise,
+.bar__row--transport {
+  flex-wrap: wrap;
+}
+
+.bar__spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bar__divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 0.25rem 0.25rem;
+  background: var(--c-edge);
+}
+
+/* ── Row 1: identity ──────────────────────────────────────────────────────── */
+
+.identity {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.identity__title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--c-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.identity__composer {
+  font-size: 0.8125rem;
+  color: var(--c-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The bar's small type, stated once. */
+.progress__value,
+.tempo__label,
+.tempo__value,
+.segmented__label,
+.segmented__option,
+.readout,
+.exercise__position,
+.exercise__step,
+.guest-pill {
+  font-size: 0.75rem;
+}
+
+.progress__value,
+.tempo__value,
+.readout {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Four inline clusters that differ only in gap. */
+.progress,
+.readouts,
+.tempo,
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.5rem;
+}
+
+.progress { gap: 0.4375rem; }
+
+.progress__track {
+  width: 7rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--c-sunk);
+  overflow: hidden;
+}
+
+.progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--c-acc);
+  transition: width var(--t) ease;
+}
+
+.progress__value { color: var(--c-dim); }
+
+.guest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  flex: none;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--c-edge);
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--c-dim);
+  transition: border-color var(--t) ease, color var(--t) ease;
+}
+
+.guest-pill:hover {
+  border-color: var(--c-acc);
+  color: var(--c-acc2);
+}
+
+.guest-pill__dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: var(--c-warn);
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────────── */
+
+.icon-btn,
+.nav-btn,
+.ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  flex: none;
+  padding: 0.3125rem 0.625rem;
+  border: 1px solid var(--c-edge);
+  border-radius: 0.4375rem;
+  background: var(--c-raise);
+  color: var(--c-dim);
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--t) ease, background-color var(--t) ease, color var(--t) ease;
+}
+
+.icon-btn:hover:not(:disabled),
+.nav-btn:hover:not(:disabled),
+.ctl:hover:not(:disabled) {
+  border-color: var(--c-edge2);
+  color: var(--c-fg);
+}
+
+.icon-btn:disabled,
+.nav-btn:disabled,
+.ctl:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.icon-btn--help {
+  border-color: var(--c-acc-edge);
+  color: var(--c-acc2);
+}
+
+.ctl--on {
+  border-color: var(--c-acc);
+  background: #10281f;
+  color: var(--c-acc2);
+}
+
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: none;
+  min-width: 6rem;
+  padding: 0.375rem 1rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: var(--c-acc);
+  color: var(--c-on-acc);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--t) ease;
+}
+
+.play-btn:hover { background: var(--c-acc2); }
+
+.play-btn--stop {
+  background: var(--c-bad);
+  color: #fff;
+}
+
+.play-btn--stop:hover { background: #f87171; }
+
+:is(.icon-btn, .nav-btn, .ctl, .play-btn, .segmented__option, .guest-pill):focus-visible {
+  outline: 2px solid var(--c-acc);
+  outline-offset: 2px;
+}
+
+/* ── Row 2: exercise navigation ───────────────────────────────────────────── */
+
+.exercise {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex: none;
+  padding: 0.1875rem 0.75rem;
+  border-radius: 0.4375rem;
+  background: var(--c-sunk);
+}
+
+.exercise__bars {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--c-fg);
+}
+
+.exercise__position,
+.exercise__step { color: var(--c-faint); }
+
+.readout {
+  padding: 0.1875rem 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--c-sunk);
+  color: var(--c-dim);
+}
+
+.readout[data-band='good'] { color: var(--c-ok); }
+.readout[data-band='fair'] { color: var(--c-warn); }
+.readout[data-band='poor'] { color: #fca5a5; }
+
+/* ── Row 3: transport ─────────────────────────────────────────────────────── */
+
+.tempo { gap: 0.4375rem; }
+
+.tempo__label,
+.segmented__label { color: var(--c-faint); }
+
+.tempo__value {
+  color: var(--c-dim);
+  /* Fixed width so the row does not reflow every time the slider moves. */
+  min-width: 7.5rem;
+}
+
+.tempo input[type='range'],
+.guide-volume {
+  width: 6rem;
+  flex: none;
+  accent-color: var(--c-acc);
+}
+
+.guide-volume { width: 4.5rem; }
+
+.segmented {
+  gap: 0.25rem;
+  padding: 0.125rem;
+  border-radius: 0.4375rem;
+  background: var(--c-sunk);
+}
+
+.segmented__label { padding: 0 0.3125rem; }
+
+.segmented__option {
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.3125rem;
+  background: transparent;
+  color: var(--c-dim);
+  cursor: pointer;
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+.segmented__option:hover:not(:disabled) { color: var(--c-fg); }
+
+.segmented__option--active {
+  background: var(--c-raise);
+  color: var(--c-acc2);
+}
+
+.segmented__option:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+/* The metronome dot. Keyed off a changing data-beat attribute rather than a CSS
+   animation on a timer, so it flashes with the transport instead of drifting from it. */
+.pulse {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  background: var(--c-edge2);
+}
+
+.pulse--active { background: var(--c-acc); }
+
+.pulse--active[data-beat] { animation: beat-flash 0.14s ease-out; }
+
+@keyframes beat-flash {
+  from { transform: scale(1.9); opacity: 1; }
+  to { transform: scale(1); opacity: 0.75; }
+}
+
+/* Progressive shedding, so the bar stays at three rows as the window narrows rather
+   than wrapping into five and eating the score. Nothing removed here is unreachable:
+   the guide volume has a sensible default, and every button that loses its text keeps
+   its icon and its title. */
+@media (max-width: 1200px) {
+  .guide-volume { display: none; }
+  .tempo__value { min-width: 5.5rem; font-size: 0.6875rem; }
+  .tempo input[type='range'] { width: 4.5rem; }
+}
+
+@media (max-width: 980px) {
+  .segmented__label { display: none; }
+  .readouts { display: none; }
+}
+
+@media (max-width: 720px) {
+  .icon-btn__text { display: none; }
+  .tempo__value { min-width: 0; }
+  .identity__composer { display: none; }
+  .progress__track { width: 4rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host { --t: 0s; }
+  .pulse--active[data-beat] { animation: none; }
+}

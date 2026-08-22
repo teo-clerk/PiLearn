@@ -1,50 +1,117 @@
+/* The practice surface is chrome around one thing: the sheet music.
+
+   Previously this stylesheet defined its own light palette (`--pv-bg: #f7f8fa`,
+   `--pv-surface: #fff`) with a dark override only under `prefers-color-scheme: dark`.
+   Inside an app that is unconditionally dark, anyone whose OS was set to light got a
+   white practice screen bolted onto a black shell. The chrome now uses the app tokens
+   unconditionally.
+
+   The score paper stays light on purpose. Engraving is black ink on white, and it is
+   what the learner reads for the whole session; inverting it to match the chrome would
+   cost legibility to buy consistency. */
+
 :host {
   display: block;
   height: 100dvh;
-  --pv-bg: #f7f8fa;
-  --pv-surface: #ffffff;
-  --pv-border: #e2e5ea;
-  --pv-text: #1c2024;
-  --pv-muted: #6b7280;
-  --pv-accent: #2563eb;
-  --pv-warn: #b45309;
 }
 
 .practice-view {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--pv-bg);
-  color: var(--pv-text);
+  background: var(--color-surface-sunken, #0c0c0e);
+  color: var(--color-text, #f4f4f5);
 }
+
+/* ── Loading ──────────────────────────────────────────────────────────────── */
 
 .state {
   flex: 1;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0.75rem; color: var(--pv-muted); font-size: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: var(--color-text-muted, #a1a1aa);
+  font-size: 0.9rem;
 }
+
 .spinner {
-  width: 28px; height: 28px; border-radius: 50%;
-  border: 3px solid color-mix(in srgb, var(--pv-accent) 25%, transparent);
-  border-top-color: var(--pv-accent);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--color-border, #35353b);
+  border-top-color: var(--color-accent, #10b981);
   animation: spin 700ms linear infinite;
 }
+
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.review-banner {
-  padding: 0.55rem 1rem;
-  background: #fef3c7;
-  color: #78350f;
-  font-size: 0.8rem;
-  border-bottom: 1px solid #fcd34d;
+/* ── Alerts ───────────────────────────────────────────────────────────────── */
+
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  padding: 0.5625rem 0.875rem;
+  border: 0;
+  border-bottom: 1px solid var(--color-border, #35353b);
+  background: var(--color-surface-raised, #232327);
+  color: var(--color-text-muted, #a1a1aa);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: left;
 }
-.review-banner--warn { background: #eff6ff; color: #1e40af; border-bottom-color: #bfdbfe; }
+
+.alert strong { color: var(--color-text, #f4f4f5); }
+
+.alert--warn {
+  border-bottom-color: #713f12;
+  background: #2a2010;
+  color: #fcd34d;
+}
+
+.alert--warn strong { color: #fde68a; }
+
+/* The audio gate is a button, not a notice: the whole surface is silent while it is
+   showing, and the fix is the click itself. */
+.alert--action {
+  border-bottom-color: color-mix(in srgb, var(--color-accent, #10b981) 40%, transparent);
+  background: #10281f;
+  color: var(--color-accent-strong, #34d399);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.alert--action strong { color: var(--color-accent-strong, #34d399); }
+.alert--action:hover { background: #16362a; }
+
+.alert--action:focus-visible {
+  outline: 2px solid var(--color-accent, #10b981);
+  outline-offset: -2px;
+}
+
+/* ── Stage ────────────────────────────────────────────────────────────────── */
 
 .stage {
   flex: 1;
   display: grid;
+  /* minmax(0, 1fr), not the implicit `auto` column. OSMD engraves an SVG at its own
+     intrinsic width; an auto-sized track grows to that max-content, and with the
+     score host's 1rem padding on top the track ran 32px wider than the viewport.
+     That put the whole page into horizontal scroll and pushed the floating HUD off
+     the right edge. A 1fr track cannot exceed the grid's own width. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
+}
+
+.stage__score {
+  position: relative;        /* anchors the floating HUD */
+  min-height: 0;             /* lets the inner scroll container actually scroll */
+  background: #ffffff;       /* paper — see the note at the top of this file */
+  border-bottom: 1px solid var(--color-border, #35353b);
 }
 
 .hud-anchor {
@@ -54,156 +121,13 @@
   z-index: 3;
 }
 
-.stage__score {
-  position: relative;   /* anchors the floating HUD */
-  min-height: 0;             /* lets the inner scroll container actually scroll */
-  background: var(--pv-surface);
-  border-bottom: 1px solid var(--pv-border);
-}
-
 .stage__keyboard {
-  background: var(--pv-surface);
+  position: relative;        /* anchors the hit-feedback overlay */
   padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid var(--pv-border);
-}
-
-.transport {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 1rem; padding: 0.6rem 1rem; background: var(--pv-surface);
-  border-top: 1px solid var(--pv-border);
-}
-.transport__group { display: flex; align-items: center; gap: 0.5rem; }
-.transport__group--main { flex: 1; justify-content: center; }
-
-.btn {
-  padding: 0.45rem 0.9rem; border: 1px solid var(--pv-border); border-radius: 7px;
-  background: var(--pv-surface); color: var(--pv-text); font-size: 0.82rem; cursor: pointer;
-}
-.btn:hover:not(:disabled) { background: #f1f4f8; }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn--primary { background: var(--pv-accent); border-color: var(--pv-accent); color: #fff; min-width: 92px; }
-.btn--primary:hover:not(:disabled) { background: #1d4ed8; }
-.btn--ghost { border-color: transparent; color: var(--pv-muted); }
-.btn--on { border-color: var(--pv-accent); color: var(--pv-accent); background: #eff4ff; }
-
-.segmented { display: inline-flex; border: 1px solid var(--pv-border); border-radius: 7px; overflow: hidden; }
-.segmented__option {
-  padding: 0.42rem 0.7rem; border: 0; background: transparent;
-  font-size: 0.78rem; color: var(--pv-muted); cursor: pointer;
-}
-.segmented__option--active { background: var(--pv-accent); color: #fff; }
-.segmented__option:disabled { opacity: 0.5; cursor: not-allowed; }
-
-@media (max-width: 720px) {
-  .transport { flex-wrap: wrap; gap: 0.5rem; }
-  .transport__group--main { order: -1; width: 100%; }
+  background: var(--color-surface, #18181b);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation: none; }
-  .btn { transition: none; }
-}
-
-@media (prefers-color-scheme: dark) {
-  :host {
-    --pv-bg: #101216;
-    --pv-surface: #16181c;
-    --pv-border: #2c3038;
-    --pv-text: #e8eaed;
-    --pv-muted: #9aa2ae;
-  }
-  .btn:hover:not(:disabled),
-  .btn--on { background: #1a2438; }
-  .review-banner { background: #3a2e10; color: #fcd34d; border-bottom-color: #57430f; }
-  .review-banner--warn { background: #16233a; color: #93c5fd; border-bottom-color: #1e3a5f; }
-}
-
-.guide__volume input[type='range'] { width: 72px; accent-color: var(--pv-accent); }
-
-.visually-hidden {
-  position: absolute; width: 1px; height: 1px; margin: -1px;
-  padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-}
-
-
-/* ── Stage mode bar ──────────────────────────────────────────────────────────
-   Beginner ladders change what is being asked, not just how fast. The bar names
-   the stage so the learner is never guessing which rules apply right now. */
-.mode-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding: 0.5rem 0.9rem;
-  border-radius: 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--color-accent, #6366f1) 22%, transparent);
-  background: color-mix(in srgb, var(--color-accent, #6366f1) 7%, transparent);
-  font-size: 0.875rem;
-}
-
-/* A visible signal that nothing is running out from under them. */
-.mode-bar--waiting {
-  border-color: color-mix(in srgb, #22c55e 40%, transparent);
-  background: color-mix(in srgb, #22c55e 10%, transparent);
-}
-
-.mode-bar__stage {
-  font-weight: 600;
-}
-
-.mode-bar__hint {
-  opacity: 0.75;
-}
-
-.mode-bar__badge {
-  margin-left: auto;
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  background: #22c55e;
-  color: #052e16;
-  font-size: 0.75rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-
-/* ── Audio permission gate ───────────────────────────────────────────────────
-   Deliberately a full-width button rather than a dismissible notice: the whole
-   surface is useless while it is showing, and the fix is the click itself. */
-.audio-gate {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  padding: 0.75rem 1rem;
-  border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent);
-  border-radius: 0.65rem;
-  background: color-mix(in srgb, #f59e0b 12%, transparent);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.audio-gate:hover {
-  background: color-mix(in srgb, #f59e0b 18%, transparent);
-}
-
-.audio-gate__icon {
-  font-size: 1.25rem;
-  line-height: 1;
-}
-
-.audio-gate__text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  font-size: 0.875rem;
-}
-
-.audio-gate__text strong {
-  font-weight: 600;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .audio-gate { transition: none; }
+  .alert--action { transition: none; }
 }

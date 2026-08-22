@@ -43,8 +43,12 @@ export class PracticeAudioService {
    * line in isolation.
    */
   private readonly guideTrackState = signal(true);
-  /** 0..1. Below the learner's own notes so theirs stay audible on top. */
-  private readonly guideVolumeState = signal(0.55);
+  /**
+   * 0..1. Below the learner's own notes so theirs stay audible on top, but well clear
+   * of inaudible — at 0.55 the opposing hand was being reported as silent, and a guide
+   * track you cannot hear is the same as no guide track.
+   */
+  private readonly guideVolumeState = signal(0.75);
 
   private readonly beatState = signal<BeatEvent | null>(null);
   private readonly isReadyState = signal(false);
@@ -82,10 +86,23 @@ export class PracticeAudioService {
     return this.audio.getCurrentTime();
   }
 
-  private metronomeTimer: ReturnType<typeof setInterval> | null = null;
   private beatCounter = 0;
   private guideNoteCount = 0;
   private onChunkEnd: (() => void) | null = null;
+
+  /**
+   * The mapping from the document's timeline to the transport's, for the chunk that is
+   * currently scheduled.
+   *
+   * This service is the only thing that knows it: it chose the count-in length and the
+   * tempo scale when it laid the chunk out. The input services used to rebuild the
+   * expectation themselves from `step.start_sec` — raw document seconds, at the printed
+   * tempo, with no count-in — and compare it against the transport clock. Two different
+   * time bases, so every note was scored as wildly early even when perfectly placed.
+   */
+  private chunkStartSec = 0;
+  private countInOffsetSec = 0;
+  private transportScheduled = false;
 
   /**
    * Load the soundfont.
@@ -118,6 +135,25 @@ export class PracticeAudioService {
     await this.audio.unlock();
     this.isReadyState.set(true);
     this.refreshAudioBlocked();
+  }
+
+  /**
+   * When the cursor's current step is due, on the transport clock.
+   *
+   * The single source of truth for "when should this note be played", shared by QWERTY,
+   * WebMIDI and the on-screen keyboard so all three are scored identically.
+   *
+   * Null whenever there is no transport running — Wait-for-Me, or before Play. Callers
+   * pass the null straight through, and the session then scores pitch alone. Returning
+   * a number here would be inventing a deadline that nothing is counting down.
+   */
+  expectedOnsetSeconds(): number | null {
+    if (!this.transportScheduled) return null;
+
+    const step = this.cursor.currentStep();
+    if (!step) return null;
+
+    return this.countInOffsetSec + (step.start_sec - this.chunkStartSec) * this.tempoScale();
   }
 
   /** Re-read the context state. Cheap, and the only way to notice an external change. */
@@ -170,6 +206,11 @@ export class PracticeAudioService {
 
     const countInSec = await this.runCountIn(bpm);
 
+    // Remember the mapping so input handlers can ask when a step is due on THIS clock.
+    this.chunkStartSec = chunkStartSec;
+    this.countInOffsetSec = countInSec;
+    this.transportScheduled = true;
+
     // Drive the cursor from the transport. Scheduling each step individually (rather
     // than polling) keeps the cursor locked to the audio clock, which is what the
     // learner actually hears.
@@ -205,6 +246,18 @@ export class PracticeAudioService {
     }
 
     this.audio.playLearnerNote(midi, velocity);
+  }
+
+  /**
+   * A short, quiet cue that the last note was wrong.
+   *
+   * Silently ignored before the soundfont has loaded: the alternative is unlocking
+   * audio from a wrong note, which would let the very first thing a learner hears be
+   * an error tone.
+   */
+  playErrorCue(): void {
+    if (!this.isReadyState() || this.audioBlockedState()) return;
+    this.audio.playErrorCue();
   }
 
   stopLearnerNote(midi: number): void {
@@ -250,7 +303,6 @@ export class PracticeAudioService {
 
   pause(): void {
     this.audio.pause();
-    this.stopMetronome();
   }
 
   stop(): void {
@@ -292,10 +344,14 @@ export class PracticeAudioService {
     const measure = this.activeMeasureSignature();
     this.isCountingInState.set(true);
 
+    // `false`: the ongoing click belongs to startMetronome below, which reads THIS
+    // surface's metronome toggle. Letting startCountIn schedule one too gave two
+    // clicks out of phase, governed by unrelated legacy state.
     const offset = this.audio.startCountIn(
       bars,
       { timeSignature: [measure.numerator, measure.denominator] } as never,
       bpm,
+      false,
     );
 
     // `startCountIn` returns the offset in seconds; clear the flag once it elapses so
@@ -371,47 +427,52 @@ export class PracticeAudioService {
   }
 
   /**
-   * Emit beats for the metronome indicator, and click when enabled.
+   * Click and pulse on every beat of the chunk.
    *
-   * Uses an interval rather than Tone's scheduler because this drives a UI pulse, not
-   * audio: a dropped visual beat is cosmetic, whereas adding UI work to the audio
-   * callback risks glitching the sound.
+   * Scheduled on the Tone transport, not on `setInterval`. The interval version had
+   * three faults that between them made the metronome feel broken:
+   *
+   *   - it ran on wall-clock time while the music ran on the audio clock, so the click
+   *     drifted away from the notes over a long chunk, and further at fast tempos;
+   *   - background tabs throttle timers to about one per second, which silently turned
+   *     any tempo above 60 into a wrong one;
+   *   - the count-in was handled by deferring `setInterval` behind a `setTimeout`. Stop
+   *     during the count-in cleared a timer that did not exist yet, then the pending
+   *     timeout fired and started an interval nothing held a handle to. It clicked over
+   *     the next attempt, and a second orphan joined it each time.
+   *
+   * `transport.cancel()` in `stopInternal` tears this down with everything else, so a
+   * stop at any point — including mid count-in — leaves nothing running.
+   *
+   * The click is fired from the audio callback for accuracy; the UI pulse is deferred
+   * to `Tone.Draw` so signal writes never happen inside the audio callback.
    */
   private startMetronome(bpm: number, startOffsetSec: number): void {
-    this.stopMetronome();
-
-    const beatMs = 60_000 / Math.max(1, bpm);
+    const beatSeconds = 60 / Math.max(1, bpm);
     const { numerator } = this.activeMeasureSignature();
 
-    const begin = () => {
-      this.metronomeTimer = setInterval(() => {
-        const isDownbeat = this.beatCounter % numerator === 0;
-        this.beatCounter += 1;
-
-        this.beatState.set({
-          index: this.beatCounter,
-          isDownbeat,
-          atSeconds: this.audio.getCurrentTime(),
-        });
+    let beat = 0;
+    this.audio.scheduleRepeat(
+      (time: number) => {
+        const index = beat;
+        const isDownbeat = index % numerator === 0;
+        beat += 1;
 
         if (this.session.metronomeEnabled()) {
-          this.audio.playMetronomeClick(isDownbeat);
+          this.audio.playMetronomeClickAt(isDownbeat, time);
         }
-      }, beatMs);
-    };
 
-    if (startOffsetSec > 0) {
-      setTimeout(begin, startOffsetSec * 1000);
-    } else {
-      begin();
-    }
-  }
-
-  private stopMetronome(): void {
-    if (this.metronomeTimer !== null) {
-      clearInterval(this.metronomeTimer);
-      this.metronomeTimer = null;
-    }
+        this.audio.scheduleDraw(() => {
+          this.beatState.set({
+            index: index + 1,
+            isDownbeat,
+            atSeconds: time,
+          });
+        }, time);
+      },
+      beatSeconds,
+      startOffsetSec,
+    );
   }
 
   private handleChunkEnd(): void {
@@ -434,7 +495,8 @@ export class PracticeAudioService {
     // scheduled after it. Without this flush a held chord rings through the restart
     // and stacks on every pass until the synth runs out of voices.
     this.audio.stopAllGuideNotes();
-    this.stopMetronome();
+    // Nothing is scheduled any more, so there is no onset to be measured against.
+    this.transportScheduled = false;
     this.beatCounter = 0;
     this.audio.clearSchedule();
     this.isCountingInState.set(false);

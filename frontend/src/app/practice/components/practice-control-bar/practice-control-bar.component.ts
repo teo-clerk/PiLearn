@@ -1,0 +1,198 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import type { HandMode } from '../../../core/score/score-document.model';
+import { PracticeAudioService } from '../../services/practice-audio.service';
+import {
+  type CountInBars,
+  PracticeSessionService,
+} from '../../services/practice-session.service';
+import {
+  type InputSource,
+  InputSourceSelectorComponent,
+} from '../input-source-selector/input-source-selector.component';
+
+/**
+ * The single control surface for the practice screen.
+ *
+ * Replaces `practice-header` plus the bottom transport bar plus three stacked banners.
+ * Those six elements had grown to about 40% of the viewport, which left the sheet
+ * music — the thing the learner is actually reading — in a strip. Everything a learner
+ * touches during a session now lives in one bar of three dense rows:
+ *
+ *   1. identity: where they are, how far through, how they are playing, and the way out
+ *   2. exercise: which chunk, and moving between chunks
+ *   3. transport: play, tempo, metronome, hands
+ *
+ * What the current exercise ASKS for is `StageStripComponent`, rendered just below by
+ * the host — it is a status readout, and everything in this bar is a control.
+ *
+ * Injects the session and audio services directly rather than taking thirty inputs.
+ * Only the three actions the host genuinely owns — the ones that coordinate audio,
+ * MIDI and session together — are emitted upward.
+ */
+@Component({
+  selector: 'app-practice-control-bar',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [InputSourceSelectorComponent, RouterLink],
+  templateUrl: './practice-control-bar.component.html',
+  styleUrl: './practice-control-bar.component.css',
+})
+export class PracticeControlBarComponent {
+  private readonly session = inject(PracticeSessionService);
+  private readonly audio = inject(PracticeAudioService);
+
+  // ── Host-owned state ───────────────────────────────────────────────────────
+  readonly beatPulse = input<number>(0);
+  readonly isCountingIn = input<boolean>(false);
+  readonly inputSource = input<InputSource>('TOUCH');
+  readonly qwertyOctave = input<number>(4);
+  readonly midiAvailable = input<boolean>(false);
+  readonly midiSupported = input<boolean>(false);
+  readonly isGuest = input<boolean>(false);
+
+  // ── Actions the host owns ──────────────────────────────────────────────────
+  readonly play = output<void>();
+  readonly stopPlaying = output<void>();
+  readonly restart = output<void>();
+  readonly help = output<void>();
+  readonly leave = output<void>();
+  readonly selectInput = output<InputSource>();
+  readonly octaveUp = output<void>();
+  readonly octaveDown = output<void>();
+
+  // ── Session state ──────────────────────────────────────────────────────────
+  readonly roadmap = this.session.roadmap;
+  readonly isPlaying = this.session.isPlaying;
+  readonly loopEnabled = this.session.loopEnabled;
+  readonly metronomeEnabled = this.session.metronomeEnabled;
+  readonly countInBars = this.session.countInBars;
+  readonly tempoPercent = this.session.tempoPercent;
+  readonly targetTempoBpm = this.session.targetTempoBpm;
+  readonly handMode = this.session.handMode;
+
+  readonly chunkIndex = this.session.chunkIndex;
+  readonly hasPreviousChunk = this.session.hasPreviousChunk;
+  readonly hasNextChunk = this.session.hasNextChunk;
+  readonly stageInChunk = this.session.stageInChunk;
+  readonly stagesInChunk = this.session.stagesInChunk;
+
+  readonly guideTrackEnabled = this.audio.guideTrackEnabled;
+  readonly guideVolumePercent = computed(() => Math.round(this.audio.guideVolume() * 100));
+
+  readonly handModes: readonly HandMode[] = ['LEFT', 'BOTH', 'RIGHT'];
+  readonly countInOptions: readonly CountInBars[] = [0, 1, 2];
+
+  readonly chunkCount = computed(() => this.session.chunks().length);
+  readonly progressPercent = computed(() =>
+    Math.round(this.session.stageProgress() * 100),
+  );
+  readonly accuracyPercent = computed(() => Math.round(this.session.liveAccuracy() * 100));
+
+  /**
+   * Which bars the current exercise covers, in the numbering printed on the score.
+   *
+   * Measure indices are zero-based internally; a learner counting bars on the page
+   * starts at one, and showing them "measure 0" would be wrong in the only place it
+   * matters — when they look from the screen to the paper.
+   */
+  readonly chunkRangeLabel = computed(() => {
+    const chunk = this.session.currentChunk();
+    if (!chunk) return '';
+    const from = chunk.startMeasure + 1;
+    const to = chunk.endMeasure + 1;
+    return from === to ? `Bar ${from}` : `Bars ${from}–${to}`;
+  });
+
+  readonly chunkPositionLabel = computed(() => {
+    const total = this.chunkCount();
+    if (total === 0) return '';
+    return `Exercise ${this.chunkIndex() + 1} of ${total}`;
+  });
+
+  /**
+   * Accuracy colour band.
+   *
+   * Thresholds match the mastery criteria the roadmap actually uses, so green means
+   * "this run would pass", not an arbitrary aesthetic cutoff.
+   */
+  readonly accuracyBand = computed<'good' | 'fair' | 'poor'>(() => {
+    const accuracy = this.session.liveAccuracy();
+    if (accuracy >= 0.95) return 'good';
+    if (accuracy >= 0.85) return 'fair';
+    return 'poor';
+  });
+
+  readonly timingLabel = computed(() => {
+    if (this.session.isRushing()) return 'Rushing';
+    if (this.session.isDragging()) return 'Dragging';
+    return 'In time';
+  });
+
+  /** Only hands-separate stages have an opposing hand for the guide track to play. */
+  readonly guideAvailable = computed(() => this.session.handMode() !== 'BOTH');
+
+  onTempoInput(event: Event): void {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) this.session.setTempoPercent(value);
+  }
+
+  onGuideVolumeInput(event: Event): void {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) this.audio.setGuideVolume(value / 100);
+  }
+
+  toggleMetronome(): void {
+    this.session.setMetronome(!this.metronomeEnabled());
+  }
+
+  toggleLoop(): void {
+    this.session.setLoop(!this.loopEnabled());
+  }
+
+  toggleGuideTrack(): void {
+    this.audio.setGuideTrackEnabled(!this.guideTrackEnabled());
+  }
+
+  setCountIn(bars: CountInBars): void {
+    this.session.setCountInBars(bars);
+  }
+
+  countInLabel(bars: CountInBars): string {
+    return bars === 0 ? 'Off' : `${bars}`;
+  }
+
+  handLabel(mode: HandMode): string {
+    return mode === 'LEFT' ? 'Left' : mode === 'RIGHT' ? 'Right' : 'Both';
+  }
+
+  previousChunk(): void {
+    this.session.previousChunk();
+  }
+
+  nextChunk(): void {
+    this.session.nextChunk();
+  }
+
+  /**
+   * Hand mode is a property of the stage, so switching means moving to the stage in
+   * this chunk that uses it. Overriding it in place would silently diverge from the
+   * criterion the attempt is scored against.
+   */
+  selectHandMode(mode: HandMode): void {
+    const chunk = this.session.currentChunk();
+    if (!chunk) return;
+
+    const target = this.session
+      .allStages()
+      .find((s) => s.chunk.ordinal === chunk.ordinal && s.stage.handMode === mode);
+
+    if (target) this.session.goToStage(target.globalIndex);
+  }
+
+  isHandModeAvailable(mode: HandMode): boolean {
+    const chunk = this.session.currentChunk();
+    if (!chunk) return false;
+    return chunk.stages.some((stage) => stage.handMode === mode);
+  }
+}

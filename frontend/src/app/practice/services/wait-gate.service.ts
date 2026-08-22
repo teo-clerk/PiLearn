@@ -34,6 +34,14 @@ export class WaitGateService {
   /** The pitches this step wants, already filtered to the stage's hand. */
   private readonly expectedState = signal<readonly number[]>([]);
 
+  /**
+   * Whether {@link arm} has pointed the gate at a step yet.
+   *
+   * Distinguishes "this step is a rest for the practising hand" from "nothing is armed
+   * yet". Both have an empty pitch set, and only the first should advance the cursor.
+   */
+  private readonly armedState = signal(false);
+
   readonly state = computed<WaitGateState>(() => {
     const expected = this.expectedState();
     const satisfied = this.satisfiedState();
@@ -51,10 +59,22 @@ export class WaitGateService {
   readonly remaining = computed(() => this.state().remaining);
   readonly isComplete = computed(() => this.state().complete);
 
+  /**
+   * True when the gate is armed on a step that expects nothing from this hand.
+   *
+   * A rest. `complete` deliberately stays false for these — see the note above — so
+   * without this the caller had no way to tell a rest from an unstarted gate, and
+   * practising a hand that rests through the opening bars hung indefinitely.
+   */
+  readonly isEmptyStep = computed(
+    () => this.armedState() && this.expectedState().length === 0,
+  );
+
   /** Point the gate at the current step. Call on every cursor move. */
   arm(handMode: HandMode): void {
     this.expectedState.set(this.expectedForHand(handMode));
     this.satisfiedState.set(new Set());
+    this.armedState.set(true);
   }
 
   /**
@@ -92,6 +112,7 @@ export class WaitGateService {
   reset(): void {
     this.expectedState.set([]);
     this.satisfiedState.set(new Set());
+    this.armedState.set(false);
   }
 
   private expectedForHand(handMode: HandMode): readonly number[] {

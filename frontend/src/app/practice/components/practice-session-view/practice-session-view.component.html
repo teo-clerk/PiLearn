@@ -5,59 +5,55 @@
       <p>Loading your practice plan…</p>
     </div>
   } @else {
-    <app-practice-header [beatPulse]="beatPulse()" />
+    <!-- One bar for everything the learner touches. Six stacked strips used to live
+         here — header, phase tabs, stage guide, mode bar, guest banner and a footer
+         transport — and between them they left the score in a narrow band. -->
+    <app-practice-control-bar
+      [beatPulse]="beatPulse()"
+      [isCountingIn]="isCountingIn()"
+      [inputSource]="inputSource()"
+      [midiAvailable]="midiAvailable()"
+      [midiSupported]="midiSupported()"
+      [qwertyOctave]="qwertyOctave()"
+      [isGuest]="isGuest()"
+      (play)="start()"
+      (stopPlaying)="stop()"
+      (restart)="restartChunk()"
+      (help)="openTutorial()"
+      (leave)="backToLibrary()"
+      (selectInput)="selectInputSource($event)"
+      (octaveUp)="shiftOctave(1)"
+      (octaveDown)="shiftOctave(-1)"
+    />
 
-    @if (showStageGuide()) {
-      <app-stage-guide
-        [phase]="stagePhase()"
-        [runsRemaining]="runsRemaining()"
-        (dismiss)="dismissStageGuide($event)"
-      />
-    }
+    <!-- What this exercise is asking for right now. Reads as the bar's bottom edge. -->
+    <app-stage-strip
+      [label]="stageLabel()"
+      [hint]="modeHint()"
+      [waiting]="isWaitingForLearner()"
+    />
 
-    <!-- Browsers suspend every AudioContext until the page has seen a real gesture.
-         Until then the synth accepts notes and plays nothing, which reads as a broken
-         instrument rather than as a permission the learner can grant. -->
+    <!-- Alerts. Genuinely exceptional conditions only: each one is either blocking
+         practice or telling the learner the notes may be wrong. Everything that used
+         to sit here permanently now lives in the bar or behind "How to play". -->
     @if (audioBlocked()) {
-      <button type="button" class="audio-gate" (click)="enableAudio()">
-        <span class="audio-gate__icon" aria-hidden="true">🔈</span>
-        <span class="audio-gate__text">
-          <strong>Click to enable audio</strong>
-          Your browser blocks sound until you interact with the page.
-        </span>
+      <button type="button" class="alert alert--action" (click)="enableAudio()">
+        <span aria-hidden="true">🔈</span>
+        <span><strong>Click to enable audio.</strong>
+          Your browser blocks sound until you interact with the page.</span>
       </button>
     }
 
-    <!-- What this stage is asking for. A beginner ladder has stages that differ in
-         kind, not just tempo, so "which stage am I on" is not answerable from the
-         transport alone. -->
-    @if (stageLabel(); as label) {
-      <div class="mode-bar" [class.mode-bar--waiting]="isWaitingForLearner()">
-        <span class="mode-bar__stage">{{ label }}</span>
-        @if (modeHint(); as hint) {
-          <span class="mode-bar__hint">{{ hint }}</span>
-        }
-        @if (isWaitingForLearner()) {
-          <span class="mode-bar__badge" role="status">Waiting for you</span>
-        }
-      </div>
-    }
-
-    @if (showGuestBanner()) {
-      <app-guest-banner (dismiss)="dismissGuestBanner()" />
-    }
-
-    <!-- A roadmap built on a score with dropped pages teaches the wrong bars. This is
-         surfaced at the top of the surface, not buried in a detail panel. -->
     @if (requiresReview()) {
-      <div class="review-banner" role="alert">
-        <strong>This score needs review.</strong>
-        Some pages were not fully recognised, so bars may be missing or wrong.
+      <div class="alert alert--warn" role="alert">
+        <span aria-hidden="true">⚠</span>
+        <span><strong>This score needs review.</strong>
+          Some pages were not fully recognised, so bars may be missing or wrong.</span>
       </div>
     }
 
     @if (bootstrapError(); as message) {
-      <div class="review-banner review-banner--warn" role="status">{{ message }}</div>
+      <div class="alert" role="status">{{ message }}</div>
     }
 
     <main class="stage">
@@ -77,10 +73,15 @@
       </section>
 
       <section class="stage__keyboard" aria-label="Keyboard">
+        <!-- Between the score and the keys, which is where the learner is already
+             looking while they play. -->
+        <app-hit-feedback />
+
         <app-virtual-keyboard
           [activeMidiNotes]="activeNotes()"
           [expectedNotes]="expectedNotes()"
           [errorNotes]="errorNotes()"
+          [correctNotes]="correctNotes()"
           [keyHeight]="110"
           [keyHints]="keyHints()"
           [showKeyHints]="showKeyHints()"
@@ -92,111 +93,14 @@
         />
       </section>
     </main>
-
-    <!-- Bottom transport bar -->
-    <footer class="transport" aria-label="Practice controls">
-      <div class="transport__group">
-        <button type="button" class="btn btn--ghost" (click)="backToLibrary()">
-          Library
-        </button>
-        <button
-          type="button"
-          class="btn btn--ghost"
-          (click)="restartTour()"
-          title="Show the quick tour again"
-        >Help</button>
-
-        <app-input-source-selector
-          [active]="inputSource()"
-          [midiAvailable]="midiAvailable()"
-          [midiSupported]="midiSupported()"
-          [octave]="qwertyOctave()"
-          (select)="selectInputSource($event)"
-          (octaveUp)="shiftOctave(1)"
-          (octaveDown)="shiftOctave(-1)"
-        />
-      </div>
-
-      <div class="transport__group transport__group--main">
-        @if (!isPlaying()) {
-          <button type="button" class="btn btn--primary" (click)="start()" title="Play (Space)">
-            Play
-          </button>
-        } @else {
-          <button type="button" class="btn btn--primary" (click)="stop()" title="Stop (Space)">
-            {{ isCountingIn() ? 'Counting in…' : 'Stop' }}
-          </button>
-        }
-
-        <button type="button" class="btn" (click)="restartChunk()" title="Restart chunk (R)">
-          Restart chunk
-        </button>
-
-        <button
-          type="button"
-          class="btn btn--toggle"
-          [class.btn--on]="loopEnabled()"
-          [attr.aria-pressed]="loopEnabled()"
-          (click)="toggleLoop()"
-          title="Loop the chunk (L)"
-        >
-          Loop
-        </button>
-      </div>
-
-      <!-- Guide track: the opposing hand, during hands-separate stages -->
-      <div class="transport__group guide" role="group" aria-label="Guide track">
-        <button
-          type="button"
-          class="btn btn--toggle"
-          [class.btn--on]="guideTrackEnabled() && guideAvailable()"
-          [attr.aria-pressed]="guideTrackEnabled()"
-          [disabled]="!guideAvailable()"
-          [title]="guideAvailable()
-            ? 'Play the other hand along with you (G)'
-            : 'Available in hands-separate stages'"
-          (click)="toggleGuideTrack()"
-        >
-          Guide
-        </button>
-
-        @if (guideAvailable() && guideTrackEnabled()) {
-          <label class="guide__volume">
-            <span class="visually-hidden">Guide volume</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-              [value]="guideVolumePercent()"
-              (input)="onGuideVolumeInput($event)"
-              aria-label="Guide track volume"
-            />
-          </label>
-        }
-      </div>
-
-      <div class="transport__group" role="group" aria-label="Hands">
-        <div class="segmented">
-          @for (mode of handModes; track mode) {
-            <button
-              type="button"
-              class="segmented__option"
-              [class.segmented__option--active]="handMode() === mode"
-              [attr.aria-pressed]="handMode() === mode"
-              [disabled]="isPlaying()"
-              (click)="selectHandMode(mode)"
-            >
-              {{ mode === 'LEFT' ? 'Left' : mode === 'RIGHT' ? 'Right' : 'Both' }}
-            </button>
-          }
-        </div>
-      </div>
-    </footer>
   }
 
-  @if (showTour()) {
-    <app-practice-tour (completed)="onTourCompleted()" />
+  @if (showTutorial()) {
+    <app-practice-tutorial
+      [phase]="stagePhase()"
+      [runsRemaining]="runsRemaining()"
+      (close)="closeTutorial()"
+    />
   }
 
   @if (showSummary() && lastResult(); as result) {

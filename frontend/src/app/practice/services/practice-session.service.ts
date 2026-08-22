@@ -10,6 +10,7 @@ import type {
   RoadmapStage,
 } from '../../core/score/score-document.model';
 import { AlignmentCursorService } from './alignment-cursor.service';
+import { PracticeFeedbackService } from './practice-feedback.service';
 import { WaitGateService } from './wait-gate.service';
 
 /** The four practice phases a learner navigates between. */
@@ -23,6 +24,15 @@ export type NoteVerdict = 'CORRECT' | 'EARLY' | 'LATE' | 'WRONG' | 'MISSED';
 
 /** Timing windows, carried over from the legacy `player-assess.service.ts`. */
 export const PERFECT_WINDOW_MS = 200;
+
+/**
+ * Most consecutive rest steps to walk past in one go.
+ *
+ * A chunk of a few bars cannot legitimately contain more than this many rests for one
+ * hand; hitting the bound means something is wrong, and stopping is better than a
+ * frozen tab.
+ */
+const MAX_REST_SKIP = 512;
 export const GOOD_WINDOW_MS = 600;
 
 export interface PlayedNote {
@@ -69,6 +79,7 @@ export interface AttemptResult {
 export class PracticeSessionService {
   private readonly cursor = inject(AlignmentCursorService);
   private readonly waitGate = inject(WaitGateService);
+  private readonly feedback = inject(PracticeFeedbackService);
 
   // ── Session ────────────────────────────────────────────────────────────────
   private readonly roadmapState = signal<Roadmap | null>(null);
@@ -248,6 +259,69 @@ export class PracticeSessionService {
     this.overrideTempo((roadmap.targetTempoBpm * clamped) / 100);
   }
 
+  // ── Chunk navigation ───────────────────────────────────────────────────────
+
+  /**
+   * The practice units, in order.
+   *
+   * Exposed because the learner needs to know which exercise they are on, and to be
+   * able to move between them. The roadmap could previously only be walked one stage
+   * at a time, which meant a learner on chunk 1 of 6 had no way to look at chunk 4
+   * short of clearing everything in between.
+   */
+  readonly chunks = computed<readonly RoadmapChunk[]>(
+    () => this.roadmapState()?.chunks ?? [],
+  );
+
+  /** Zero-based position of the active chunk, or -1 before a roadmap loads. */
+  readonly chunkIndex = computed(() => {
+    const current = this.currentChunk();
+    if (!current) return -1;
+    return this.chunks().findIndex((chunk) => chunk.ordinal === current.ordinal);
+  });
+
+  readonly hasPreviousChunk = computed(() => this.chunkIndex() > 0);
+  readonly hasNextChunk = computed(() => {
+    const index = this.chunkIndex();
+    return index >= 0 && index < this.chunks().length - 1;
+  });
+
+  /** Position of the current stage WITHIN its chunk, 1-based, for "step 2 of 5". */
+  readonly stageInChunk = computed(() => {
+    const current = this.currentStage();
+    if (!current) return 0;
+    const siblings = this.allStages().filter(
+      (resolved) => resolved.chunk.ordinal === current.chunk.ordinal,
+    );
+    return siblings.findIndex((s) => s.globalIndex === current.globalIndex) + 1;
+  });
+
+  readonly stagesInChunk = computed(() => this.currentChunk()?.stages.length ?? 0);
+
+  /**
+   * Jump to the first stage of a chunk, by position in the roadmap.
+   *
+   * Deliberately the FIRST stage rather than the furthest one reached: the stages
+   * within a chunk are a progression, and dropping a learner into the final tempo rung
+   * of a chunk they have never played is not a shortcut, it is a wall.
+   */
+  goToChunkIndex(index: number): void {
+    const chunks = this.chunks();
+    if (index < 0 || index >= chunks.length) return;
+
+    const ordinal = chunks[index].ordinal;
+    const target = this.allStages().find((resolved) => resolved.chunk.ordinal === ordinal);
+    if (target) this.goToStage(target.globalIndex);
+  }
+
+  nextChunk(): void {
+    if (this.hasNextChunk()) this.goToChunkIndex(this.chunkIndex() + 1);
+  }
+
+  previousChunk(): void {
+    if (this.hasPreviousChunk()) this.goToChunkIndex(this.chunkIndex() - 1);
+  }
+
   /** Jump to the first stage of a phase. No-op when the phase has no stages. */
   goToPhase(phase: StagePhase): void {
     const index = this.phaseEntryPoints()[phase];
@@ -301,6 +375,7 @@ export class PracticeSessionService {
 
   startAttempt(nowMs: number = performance.now()): void {
     this.resetAttempt();
+    this.feedback.reset();
     this.attemptStartMs.set(nowMs);
     this.isPlayingState.set(true);
     this.waitChunkCompleteState.set(false);
@@ -340,18 +415,29 @@ export class PracticeSessionService {
         { midi, atMs, verdict, deviationMs: deviation,
           measureIndex: this.cursor.currentMeasure() },
       ]);
+      // No expected pitches on a rhythm stage: any key is the right key, so naming
+      // one would contradict what the screen just told the learner.
+      this.feedback.register(midi, verdict, []);
+      // No cursor advance here: a rhythm stage runs a real transport, and that is
+      // what moves the cursor. Advancing on the tap as well would step twice per beat.
       return verdict;
     }
 
     if (handFiltered.includes(midi)) {
-      deviation = expectedAtMs === null ? 0 : atMs - expectedAtMs;
-      const magnitude = Math.abs(deviation);
-      if (magnitude <= PERFECT_WINDOW_MS) verdict = 'CORRECT';
-      else if (magnitude <= GOOD_WINDOW_MS) verdict = deviation < 0 ? 'EARLY' : 'LATE';
-      else verdict = deviation < 0 ? 'EARLY' : 'LATE';
-    } else if (this.cursor.isPitchExpectedNearby(midi, 2)) {
-      // Right note, wrong moment. Scoring this as WRONG is the fastest way to make a
-      // learner stop trusting the feedback.
+      if (this.scoresTiming(expectedAtMs)) {
+        deviation = atMs - (expectedAtMs as number);
+        const magnitude = Math.abs(deviation);
+        if (magnitude <= PERFECT_WINDOW_MS) verdict = 'CORRECT';
+        else verdict = deviation < 0 ? 'EARLY' : 'LATE';
+      } else {
+        // Wait-for-Me has no clock to be early or late against — that is the whole
+        // promise of the mode. The right pitch is simply right, however long it took.
+        verdict = 'CORRECT';
+      }
+    } else if (this.scoresTiming(expectedAtMs) && this.cursor.isPitchExpectedNearby(midi, 2)) {
+      // Right note, wrong moment. Only meaningful where there IS a moment: in WAIT the
+      // cursor is parked until the learner plays THIS note, so a note from two steps
+      // ahead is not early, it is the wrong note.
       verdict = 'EARLY';
       deviation = -PERFECT_WINDOW_MS;
     } else {
@@ -369,8 +455,29 @@ export class PracticeSessionService {
       },
     ]);
 
+    // Raised here rather than in the three input handlers for the same reason
+    // `advanceIfStepSatisfied` is: MIDI, QWERTY and the on-screen keyboard all funnel
+    // through this method, and a copy in each is a copy that can be forgotten.
+    this.feedback.register(midi, verdict, handFiltered);
+
     this.advanceIfStepSatisfied(midi);
     return verdict;
+  }
+
+  /**
+   * Is there a clock to be early or late against?
+   *
+   * Only FLOW stages run a transport. Everything else — Wait-for-Me above all — has no
+   * moving time base, and scoring drift against one produced the bug this replaced:
+   * `currentSeconds()` sat at 0 because the transport had never started, while the
+   * expected onset came from the document's own timeline, so every correct note in
+   * Wait-for-Me was several seconds "early", landed outside the GOOD window, and
+   * dropped live accuracy — which counts only CORRECT — to zero.
+   *
+   * A null onset means the caller had no clock either, which is the same answer.
+   */
+  private scoresTiming(expectedAtMs: number | null): boolean {
+    return expectedAtMs !== null && this.practiceMode() === 'FLOW';
   }
 
   /**
@@ -410,6 +517,46 @@ export class PracticeSessionService {
   /** Point the gate at whatever the cursor is now waiting for. */
   private armWaitGate(): void {
     this.waitGate.arm(this.handMode());
+    this.skipRestsForActiveHand();
+  }
+
+  /**
+   * Walk past steps that ask nothing of the hand being practised.
+   *
+   * Practising the left hand over bars where the left hand rests used to hang forever:
+   * the gate is armed with an empty pitch set, no key can ever satisfy it, and the
+   * cursor never moves. Live accuracy reads 100% throughout, because with no notes
+   * played there is nothing to be wrong — so it looks like it is working.
+   *
+   * Only WAIT needs this. FLOW and RHYTHM run a transport, and that already carries the
+   * cursor through rests; stepping here as well would advance twice per beat.
+   *
+   * The bound is a safety net, not a policy: `cursor.next()` is a no-op at the last
+   * step, so a piece that is rests to the end would otherwise spin.
+   */
+  private skipRestsForActiveHand(): void {
+    if (this.practiceMode() !== 'WAIT') return;
+
+    const chunk = this.currentChunk();
+    let steps = 0;
+
+    while (this.waitGate.isEmptyStep() && steps < MAX_REST_SKIP) {
+      steps += 1;
+
+      if (this.cursor.isAtLastStep()) {
+        this.waitChunkCompleteState.set(true);
+        return;
+      }
+
+      this.cursor.next();
+
+      if (chunk !== null && this.cursor.currentMeasure() > chunk.endMeasure) {
+        this.waitChunkCompleteState.set(true);
+        return;
+      }
+
+      this.waitGate.arm(this.handMode());
+    }
   }
 
   /** Note the transport expected but nobody played. */

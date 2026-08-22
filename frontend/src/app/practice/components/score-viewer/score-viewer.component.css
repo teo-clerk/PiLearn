@@ -12,6 +12,12 @@
 
 .scroll-host {
   height: 100%;
+  /* The padding lives here, not on `.osmd-host`. OSMD measures the element it is
+     mounted on and engraves to that width; with the padding on that same element it
+     measured the padded box and rendered 32px too wide, which is what pushed the
+     whole page into horizontal scroll. Padding the scroller instead means the width
+     OSMD sees is the width it actually has. */
+  padding: 1rem 1rem 4rem;
   overflow-y: auto;
   overflow-x: hidden;
   /* Contain scroll chaining so reaching the end does not scroll the page behind. */
@@ -21,11 +27,16 @@
 
 .osmd-host {
   width: 100%;
-  padding: 1rem 1rem 4rem;
 }
 
-/* OSMD renders an <svg>; make it responsive without distorting the engraving. */
-.osmd-host :global(svg) { max-width: 100%; height: auto; }
+/* The engraving is deliberately NOT scaled to fit.
+   A `max-width: 100%` rule used to sit here, written as `:global(svg)` — CSS Modules
+   syntax that Angular does not implement, so it never matched anything. Making it
+   match would be worse than deleting it: OSMD draws its cursor as a separate
+   absolutely-positioned element in the SVG's unscaled pixel coordinates, so shrinking
+   the SVG would slide the cursor away from the notes it is meant to be on.
+   `autoResize` already re-engraves to the container width, which is the correct way
+   to be responsive here. */
 
 .overlay {
   position: absolute;
@@ -66,8 +77,10 @@
   :host ::ng-deep #cursorImg-0 { transition: none; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :host { --sv-bg: #16181c; --sv-muted: #9aa2ae; }
-  /* OSMD engraves in black; invert the sheet rather than restyling every glyph. */
-  .osmd-host { filter: invert(0.92) hue-rotate(180deg); }
-}
+/* No dark variant for the sheet itself.
+   The engraving stays black on white whatever the OS preference is, because that is
+   what the learner reads for a whole session and it is what OSMD's own cursor and
+   highlight colours are chosen against. The previous `filter: invert()` fired only
+   under a dark OS preference, so the same app showed white paper to one visitor and
+   inverted paper to another — and the filter inverted the cursor highlight with it.
+   The surrounding chrome is dark; the paper is paper. */

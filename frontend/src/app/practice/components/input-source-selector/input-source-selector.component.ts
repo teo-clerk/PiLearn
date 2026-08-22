@@ -41,14 +41,11 @@ const SOURCES: readonly SourceOption[] = [
           [class.option--unavailable]="!isAvailable(option.source)"
           [attr.aria-pressed]="active() === option.source"
           [disabled]="!isAvailable(option.source)"
-          [title]="titleFor(option)"
+          [title]="titleFor(option) + ' — ' + hintFor(option)"
           (click)="select.emit(option.source)"
         >
           <span class="option__icon" aria-hidden="true">{{ option.icon }}</span>
-          <span class="option__text">
-            <span class="option__label">{{ option.label }}</span>
-            <span class="option__hint">{{ hintFor(option) }}</span>
-          </span>
+          <span class="option__label">{{ option.label }}</span>
         </button>
       }
 
@@ -75,54 +72,103 @@ const SOURCES: readonly SourceOption[] = [
   `,
   styles: [
     `
+      /* Colours come from the app tokens, unconditionally.
+         This previously used \`var(--pl-border, #e2e5ea)\` and friends — tokens that
+         are defined nowhere, so every one fell back to its LIGHT value. Inside the
+         dark practice bar the labels rendered near-black on near-black and were
+         simply invisible unless the visitor's OS happened to be set to dark mode,
+         which flipped a media query at the bottom of the file. */
       :host { display: block; }
 
-      .selector { display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
-
-      .option {
-        display: flex; align-items: center; gap: 0.4rem;
-        padding: 0.3rem 0.55rem;
-        border: 1px solid var(--pl-border, #e2e5ea);
-        border-radius: 7px;
-        background: transparent;
-        cursor: pointer;
-        text-align: left;
-        transition: background 120ms;
+      .selector {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
       }
-      .option:hover:not(:disabled) { background: #f1f4f8; }
-      .option--active { border-color: #2563eb; background: #eff4ff; }
-      .option:disabled { opacity: 0.45; cursor: not-allowed; }
 
-      .option__icon { font-size: 0.95rem; line-height: 1; }
-      .option__text { display: flex; flex-direction: column; }
-      .option__label { font-size: 0.72rem; font-weight: 600; color: var(--pl-text, #1c2024); }
-      .option__hint { font-size: 0.62rem; color: var(--pl-muted, #6b7280); }
+      /* One line, not two. The second line of explanatory text made this component
+         about 3rem tall, which forced it onto a row of its own in the control bar and
+         cost more vertical space than the sheet music could spare. The explanation
+         now lives in the title attribute. */
+      .option {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3125rem;
+        flex: none;
+        padding: 0.3125rem 0.5625rem;
+        border: 1px solid var(--color-border, #35353b);
+        border-radius: 0.4375rem;
+        background: var(--color-surface-raised, #232327);
+        color: var(--color-text-muted, #a1a1aa);
+        font-size: 0.75rem;
+        line-height: 1.2;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .option:hover:not(:disabled) {
+        border-color: var(--color-border-strong, #4b4b53);
+        color: var(--color-text, #f4f4f5);
+      }
+
+      .option--active {
+        border-color: var(--color-accent, #10b981);
+        background: #10281f;
+        color: var(--color-accent-strong, #34d399);
+      }
+
+      .option:disabled { opacity: 0.4; cursor: not-allowed; }
+
+      .option__icon { font-size: 0.875rem; line-height: 1; }
+      .option__label { font-weight: 600; }
 
       .octave {
-        display: inline-flex; align-items: center; gap: 0.2rem;
-        margin-left: 0.3rem; padding-left: 0.5rem;
-        border-left: 1px solid var(--pl-border, #e2e5ea);
-      }
-      .octave__btn {
-        width: 22px; height: 22px; border-radius: 5px;
-        border: 1px solid var(--pl-border, #e2e5ea);
-        background: transparent; cursor: pointer;
-        font-size: 0.85rem; line-height: 1; color: var(--pl-text, #1c2024);
-      }
-      .octave__btn:hover { background: #f1f4f8; }
-      .octave__value {
-        font-size: 0.7rem; font-variant-numeric: tabular-nums;
-        min-width: 24px; text-align: center; color: var(--pl-muted, #6b7280);
+        display: inline-flex;
+        align-items: center;
+        gap: 0.1875rem;
+        margin-left: 0.25rem;
+        padding-left: 0.375rem;
+        border-left: 1px solid var(--color-border, #35353b);
       }
 
-      @media (max-width: 900px) { .option__hint { display: none; } }
+      .octave__btn {
+        width: 1.25rem;
+        height: 1.25rem;
+        border: 1px solid var(--color-border, #35353b);
+        border-radius: 0.3125rem;
+        background: var(--color-surface-raised, #232327);
+        color: var(--color-text-muted, #a1a1aa);
+        font-size: 0.8125rem;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .octave__btn:hover {
+        border-color: var(--color-border-strong, #4b4b53);
+        color: var(--color-text, #f4f4f5);
+      }
+
+      .octave__value {
+        min-width: 1.5rem;
+        text-align: center;
+        font-size: 0.6875rem;
+        font-variant-numeric: tabular-nums;
+        color: var(--color-text-faint, #71717a);
+      }
+
+      :is(.option, .octave__btn):focus-visible {
+        outline: 2px solid var(--color-accent, #10b981);
+        outline-offset: 2px;
+      }
+
+      /* Below this the bar is tight; the icon plus the title attribute still
+         identify each option. */
+      @media (max-width: 900px) {
+        .option__label { display: none; }
+      }
 
       @media (prefers-reduced-motion: reduce) { .option { transition: none; } }
-
-      @media (prefers-color-scheme: dark) {
-        .option:hover:not(:disabled), .octave__btn:hover { background: #1e2127; }
-        .option--active { background: #1a2438; }
-      }
     `,
   ],
 })

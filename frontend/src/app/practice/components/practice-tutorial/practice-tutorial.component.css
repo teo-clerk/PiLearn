@@ -1,0 +1,239 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: var(--color-surface-overlay, rgb(0 0 0 / 72%));
+  backdrop-filter: blur(4px);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 34rem;
+  max-height: min(88vh, 42rem);
+  border: 1px solid var(--color-border, #35353b);
+  border-radius: 1rem;
+  background: var(--color-surface, #18181b);
+  color: var(--color-text, #f4f4f5);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 55%);
+  overflow: hidden;
+}
+
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--color-border, #35353b);
+}
+
+.panel__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.panel__close {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-faint, #71717a);
+  font-size: 1.375rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.panel__close:hover { color: var(--color-text, #f4f4f5); }
+
+/* ── "Right now" ──────────────────────────────────────────────────────────── */
+
+.now {
+  margin: 1rem 1.25rem 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid #1c4a3a;
+  border-radius: 0.625rem;
+  background: #102520;
+}
+
+.now__tag {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-accent, #10b981);
+}
+
+.now__title {
+  margin: 0.25rem 0 0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-text, #f4f4f5);
+}
+
+.now__body {
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: #cbd5cf;
+}
+
+.now__goal {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-accent-strong, #34d399);
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────────────────── */
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 1rem 1.25rem 0;
+  overflow-x: auto;
+}
+
+.tab {
+  flex: none;
+  padding: 0.3125rem 0.625rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-faint, #71717a);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tab:hover { color: var(--color-text, #f4f4f5); }
+
+.tab--active {
+  border-color: var(--color-border, #35353b);
+  background: var(--color-surface-raised, #232327);
+  color: var(--color-text, #f4f4f5);
+}
+
+/* ── Slide ────────────────────────────────────────────────────────────────── */
+
+.slide {
+  flex: 1;
+  padding: 0.875rem 1.25rem 1.25rem;
+  overflow-y: auto;
+}
+
+.slide__lede {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text-muted, #a1a1aa);
+}
+
+.slide__points {
+  /* Two things suppressed the bullets this layout was designed around: `display: grid`
+     removes the ::marker in Chromium, and Tailwind's preflight sets `list-style: none`
+     on every ul. Hence a plain block list AND an explicit list-style. */
+  list-style: disc;
+  margin: 0;
+  padding-left: 1.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--color-text, #f4f4f5);
+}
+
+.slide__points li + li { margin-top: 0.4375rem; }
+.slide__points li::marker { color: var(--color-accent, #10b981); }
+
+.keys {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.keys th,
+.keys td {
+  padding: 0.4375rem 0.5rem;
+  border: 0;
+  border-bottom: 1px solid var(--color-border, #35353b);
+  text-align: left;
+  vertical-align: middle;
+  color: var(--color-text-muted, #a1a1aa);
+}
+
+.keys tr:last-child th,
+.keys tr:last-child td { border-bottom: 0; }
+
+.keys th { width: 11rem; }
+
+kbd {
+  display: inline-block;
+  padding: 0.1875rem 0.4375rem;
+  border: 1px solid var(--color-border-strong, #4b4b53);
+  border-bottom-width: 2px;
+  border-radius: 0.3125rem;
+  background: var(--color-surface-sunken, #0c0c0e);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  color: var(--color-text, #f4f4f5);
+}
+
+/* ── Footer ───────────────────────────────────────────────────────────────── */
+
+.panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1.25rem;
+  border-top: 1px solid var(--color-border, #35353b);
+  background: var(--color-surface-sunken, #0c0c0e);
+}
+
+.panel__count {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-faint, #71717a);
+}
+
+.foot-btn {
+  padding: 0.4375rem 0.875rem;
+  border: 1px solid var(--color-border, #35353b);
+  border-radius: 0.4375rem;
+  background: var(--color-surface-raised, #232327);
+  color: var(--color-text-muted, #a1a1aa);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.foot-btn:hover:not(:disabled) {
+  border-color: var(--color-border-strong, #4b4b53);
+  color: var(--color-text, #f4f4f5);
+}
+
+.foot-btn:disabled { cursor: not-allowed; opacity: 0.4; }
+
+.foot-btn--primary {
+  border-color: transparent;
+  background: var(--color-accent, #10b981);
+  color: var(--color-accent-contrast, #04231a);
+  font-weight: 600;
+}
+
+.foot-btn--primary:hover:not(:disabled) {
+  background: var(--color-accent-strong, #34d399);
+  color: var(--color-accent-contrast, #04231a);
+}
+
+:is(.foot-btn, .tab, .panel__close):focus-visible {
+  outline: 2px solid var(--color-accent, #10b981);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab, .foot-btn { transition: none; }
+}
