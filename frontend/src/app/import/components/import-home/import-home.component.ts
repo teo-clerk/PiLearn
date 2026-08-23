@@ -84,6 +84,58 @@ export class ImportHomeComponent {
 
   readonly progressPercent = computed(() => Math.round(this.progress() * 100));
 
+  constructor() {
+    this.consumeDroppedFile();
+  }
+
+  /**
+   * Pick up a file the landing page already collected.
+   *
+   * The hero's dropzone routes here with the File attached to the navigation, and this
+   * screen used to ignore it: the visitor arrived at an idle dropzone and had to find
+   * the same file on their disk a second time. The file cannot travel in the URL — it
+   * is not serialisable — so navigation state is the only way to carry it, and reading
+   * it has to happen here in the constructor, which is the one moment
+   * `getCurrentNavigation` is still non-null.
+   *
+   * The state is cleared as it is consumed. Angular restores `history.state` on a
+   * reload, so leaving it in place would make refreshing this page upload the same
+   * score again — silently, and once per refresh.
+   */
+  private consumeDroppedFile(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+
+    const dropped = this.readDroppedFile();
+    if (!dropped) return;
+
+    // Take it out of the history entry as it is consumed. Angular restores
+    // `history.state` on a reload, so leaving it there would upload the same score
+    // again on every refresh of this page — silently, and once per refresh.
+    const { droppedFile: _consumed, ...rest } = history.state ?? {};
+    history.replaceState(rest, '');
+
+    // Through the same gate as a file chosen here. This route is reachable with any
+    // state at all, and "it arrived on a navigation" is not validation.
+    this.accept(dropped);
+  }
+
+  /**
+   * The File the landing page attached to the navigation, if there is one.
+   *
+   * Two sources, and both are needed. `getCurrentNavigation()` is the documented one,
+   * but the app runs with `withViewTransitions()`, which defers route activation into
+   * the transition callback — by which time the navigation has finished and
+   * `getCurrentNavigation()` returns null. `history.state` holds the same object and is
+   * still there, which is why the consume-once step above matters.
+   */
+  private readDroppedFile(): File | null {
+    const fromNavigation = this.router.getCurrentNavigation()?.extras.state?.['droppedFile'];
+    if (fromNavigation instanceof File) return fromNavigation;
+
+    const fromHistory = (history.state as Record<string, unknown> | null)?.['droppedFile'];
+    return fromHistory instanceof File ? fromHistory : null;
+  }
+
   /** Shortcuts shown under the dropzone — at most three, to stay a shortcut. */
   readonly quickDemos = computed(() => this.demos().slice(0, 3));
 

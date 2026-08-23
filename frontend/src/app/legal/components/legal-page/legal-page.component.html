@@ -1,0 +1,26 @@
+<div class="legal">
+  <nav class="legal__nav" aria-label="Legal documents">
+    <a
+      routerLink="/legal"
+      class="legal__tab"
+      [class.legal__tab--active]="current() === 'legal'"
+      [attr.aria-current]="current() === 'legal' ? 'page' : null"
+    >Legal notice</a>
+    <a
+      routerLink="/privacy"
+      class="legal__tab"
+      [class.legal__tab--active]="current() === 'privacy'"
+      [attr.aria-current]="current() === 'privacy' ? 'page' : null"
+    >Privacy</a>
+    <a
+      routerLink="/terms"
+      class="legal__tab"
+      [class.legal__tab--active]="current() === 'terms'"
+      [attr.aria-current]="current() === 'terms' ? 'page' : null"
+    >Terms</a>
+  </nav>
+
+  <!-- Markdown from our own bundle, parsed by marked. Not a route for user content:
+       see the note in LegalDocumentService. -->
+  <article class="legal__doc" [innerHTML]="html() | async"></article>
+</div>

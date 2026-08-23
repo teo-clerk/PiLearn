@@ -28,6 +28,36 @@ export class PlayerAudioService implements OnDestroy {
 
   /** Unity. Named so the one place that sets the app's output level is findable. */
   private static readonly MASTER_GAIN = 1;
+
+  // ── Metronome voice ────────────────────────────────────────────────────────
+  // Synthesised here rather than played from the soundfont. The click used to be GM
+  // percussion notes 33/34 on channel 9, which meant it did not exist until several
+  // megabytes of GeneralUserGS had downloaded — so the first bars of the first attempt
+  // of a session had no click at all — and when it did arrive those samples are quiet
+  // enough against a piano that learners reported the metronome as simply not working.
+  // Two oscillator pitches cost nothing, are ready on the first beat, and have a level
+  // of their own that a slider can move.
+
+  /** Beat one. A fifth above the others so the bar line is audible, not just louder. */
+  private static readonly DOWNBEAT_PITCH = 'C5';
+  private static readonly OFFBEAT_PITCH = 'G4';
+  /** Long enough to read as a click, short enough not to blur into the next beat. */
+  private static readonly CLICK_SECONDS = 0.03;
+  /** Default level, 0..1. */
+  private static readonly DEFAULT_METRONOME_VOLUME = 0.8;
+  /**
+   * Least gap between two clicks.
+   *
+   * `Tone.Synth` is monophonic and throws if a second attack is scheduled at or before
+   * the previous one. A click is never meant to overlap itself, so nudging a duplicate
+   * forward by a millisecond is inaudible and cheaper than a polyphonic voice.
+   */
+  private static readonly MIN_CLICK_GAP_SEC = 0.001;
+
+  private metronomeSynth?: Tone.Synth;
+  private metronomeGain?: Tone.Gain;
+  private metronomeLevel = PlayerAudioService.DEFAULT_METRONOME_VOLUME;
+  private lastClickAt = 0;
   private destroyRef = inject(DestroyRef);
   private soundFontAbortController?: AbortController;
 
@@ -121,24 +151,97 @@ export class PlayerAudioService implements OnDestroy {
   /**
    * Play a metronome click at a precise moment on the audio clock.
    *
-   * The synth can only sound a note immediately, but Tone's transport calls back early
-   * by its lookahead — so firing on arrival puts every click roughly 100ms ahead of the
-   * beat it marks. Deferring by the remaining wall time lands it on the beat. This is
-   * only meaningful because the synth and the transport now share one context: before
-   * that, `time` and `currentTime` came from different clocks and were not comparable.
+   * `time` is passed straight to the voice rather than converted into a `setTimeout`.
+   * That indirection existed because the soundfont could only ever sound a note *now*,
+   * so a transport callback — which arrives early by its lookahead — had to be deferred
+   * by the remaining wall time to land on the beat, and the click was then only ever as
+   * accurate as a JS timer. An oscillator can be scheduled on the audio clock itself,
+   * which is the same clock the notes are on.
    */
   playMetronomeClickAt(isStrong: boolean, time: number): void {
-    const delayMs = (time - (this.audioContext?.currentTime ?? time)) * 1000;
-    if (delayMs <= 4) {
-      this.playMetronomeClick(isStrong);
-      return;
+    this.soundMetronome(isStrong, time);
+  }
+
+  /**
+   * Build the click voice, once, on the shared context.
+   *
+   * Deliberately lazy. Tone nodes bind to whatever context is current when they are
+   * constructed, and `ensureSharedContext` is what moves Tone onto the synth's context
+   * — a voice built before that would play into a context nothing ever resumes, which
+   * is silence with no error to explain it.
+   */
+  private ensureMetronomeVoice(): Tone.Synth {
+    this.ensureSharedContext();
+
+    if (!this.metronomeSynth) {
+      // Explicitly through a gain node to Tone's destination, so there is one findable
+      // place that sets the click's level and one output stage shared with everything
+      // else the transport plays.
+      this.metronomeGain = new Tone.Gain(this.metronomeLevel).connect(Tone.getDestination());
+      this.metronomeSynth = new Tone.Synth({
+        oscillator: { type: 'triangle' },
+        envelope: { attack: 0.001, decay: 0.03, sustain: 0, release: 0.02 },
+      }).connect(this.metronomeGain);
     }
 
+    return this.metronomeSynth;
+  }
+
+  /** Sound one click, at `at` on the audio clock or immediately when it is omitted. */
+  private soundMetronome(isStrong: boolean, at?: number): void {
+    const voice = this.ensureMetronomeVoice();
+    const startAt = Math.max(
+      at ?? Tone.now(),
+      this.lastClickAt + PlayerAudioService.MIN_CLICK_GAP_SEC,
+    );
+    this.lastClickAt = startAt;
+
+    try {
+      voice.triggerAttackRelease(
+        isStrong ? PlayerAudioService.DOWNBEAT_PITCH : PlayerAudioService.OFFBEAT_PITCH,
+        PlayerAudioService.CLICK_SECONDS,
+        startAt,
+        isStrong ? 1 : 0.7,
+      );
+    } catch (error: unknown) {
+      // Caught because this runs inside a Tone transport callback: an exception here
+      // would tear down the timeline and stop the music the click is counting. A
+      // missing click is a far smaller failure than a stopped chunk, so it is reported
+      // and the run continues.
+      console.warn('Metronome click could not be scheduled', error);
+    }
+
+    this.mirrorClickToMidiOut(isStrong);
+  }
+
+  /**
+   * Echo the click to a connected MIDI device.
+   *
+   * Separate from the audible click because it is a different output with a different
+   * clock: a hardware device can only be told to play now, so this keeps the timer the
+   * audio path no longer needs.
+   */
+  private mirrorClickToMidiOut(isStrong: boolean): void {
+    const note = isStrong ? 34 : 33;   // 34 = Metronome Bell, 33 = Metronome Click
+    this.midiService.pressDrum(note, isStrong ? 0.87 : 0.69);
+
     const timeoutId = setTimeout(() => {
+      this.midiService.releaseDrum(note);
       this.metronomTimeouts.delete(timeoutId);
-      this.playMetronomeClick(isStrong);
-    }, delayMs);
+    }, 40);
     this.metronomTimeouts.add(timeoutId);
+  }
+
+  /**
+   * Metronome level, 0..1.
+   *
+   * Ramped rather than set, because an instant gain change on a running node is an
+   * audible step. 20ms is under the ear's resolution and well inside one click.
+   */
+  setMetronomeVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.metronomeLevel = clamped;
+    this.metronomeGain?.gain.rampTo(clamped, 0.02);
   }
 
   getTransportSeconds(): number {
@@ -164,14 +267,15 @@ export class PlayerAudioService implements OnDestroy {
       await context.audioWorklet.addModule("/assets/soundfonts/spessasynth_processor.min.js");
       this.spessasynth = new WorkletSynthesizer(context);
 
-      // Everything audible passes one explicit output stage. Tone's own destination
-      // lives on this same context now, so this gain and `Tone.getDestination()` feed
-      // the identical hardware output; the node is here so there is one findable place
-      // that sets the app's level.
+      // Everything audible passes one explicit output stage, and that stage is Tone's
+      // destination — not `context.destination` directly. Both reach the same hardware,
+      // but going through Tone means the soundfont (the learner's notes and the guide
+      // track) and the synthesised metronome share one output, so a master level or a
+      // mute applies to all of it rather than to whichever half was wired up second.
       this.masterGain = context.createGain();
       this.masterGain.gain.value = PlayerAudioService.MASTER_GAIN;
       this.spessasynth.connect(this.masterGain);
-      this.masterGain.connect(context.destination);
+      Tone.connect(this.masterGain, Tone.getDestination());
 
       // Use AbortController to cancel fetch if service is destroyed
       this.soundFontAbortController = new AbortController();
@@ -600,23 +704,16 @@ export class PlayerAudioService implements OnDestroy {
   }
 
   /**
-   * A metronome tick.
+   * A metronome tick, now.
    *
-   * Velocity was 43 of 127 — about a third — which on a soundfont whose metronome
-   * samples are already quiet came out as effectively silent against the piano. The
-   * downbeat is stronger than the offbeat so a learner can hear where the bar starts.
+   * The downbeat is both louder and a fifth higher than the offbeats, so a learner can
+   * hear where the bar starts rather than only that something happened. It no longer
+   * goes through the soundfont at all: the samples it used are quiet enough against a
+   * piano to read as silence, and — more to the point — they do not exist until the
+   * soundfont has finished downloading, which is exactly when a count-in needs them.
    */
-  playMetronomeClick(isStrong: boolean, velocity: number = isStrong ? 110 : 88): void {
-    const note = isStrong ? 34 : 33;   // 34 = Metronome Bell, 33 = Metronome Click
-    this.spessasynth?.noteOn(9, note, velocity);
-    this.midiService.pressDrum(note, velocity/127);
-    // Short release for crisp click (≈30-50ms)
-    const timeoutId = setTimeout(() => {
-      this.midiService.releaseDrum(note);
-      this.spessasynth?.noteOff(9, note);
-      this.metronomTimeouts.delete(timeoutId);
-    }, 40);
-    this.metronomTimeouts.add(timeoutId);
+  playMetronomeClick(isStrong: boolean): void {
+    this.soundMetronome(isStrong);
   }
 
 
@@ -678,8 +775,11 @@ export class PlayerAudioService implements OnDestroy {
     for (let i = 0; i < totalCountInBeats; i++) {
       offset = i * stepSeconds;
 
-      transport.scheduleOnce((_time: number) => {
-        this.playMetronomeClick(i % beatsPerBar === 0);
+      // Scheduled at the callback's own time, not on arrival. The count-in is where
+      // timing accuracy matters most — it is the pulse the learner takes their tempo
+      // from — and firing on arrival put every beat of it a lookahead early.
+      transport.scheduleOnce((time: number) => {
+        this.playMetronomeClickAt(i % beatsPerBar === 0, time);
       }, `${i * stepSeconds}`);
     }
 
@@ -694,10 +794,10 @@ export class PlayerAudioService implements OnDestroy {
     // explicit at the call site instead of being decided by unrelated legacy state.
     if (withOngoingMetronome && this.state.playConfiguration.useMetronome) {
       let beatInBar = 0;
-      transport.scheduleRepeat((_time: number) => {
+      transport.scheduleRepeat((time: number) => {
         const currentBeat = beatInBar;
         beatInBar = (beatInBar + 1) % beatsPerBar;
-        this.playMetronomeClick(currentBeat === 0);
+        this.playMetronomeClickAt(currentBeat === 0, time);
       }, stepSeconds, offset);
     }
     return offset;
@@ -715,6 +815,13 @@ export class PlayerAudioService implements OnDestroy {
       clearTimeout(timeoutId);
     }
     this.metronomTimeouts.clear();
+
+    // The click voice holds an oscillator and a gain on the shared context; both stay
+    // connected to the destination until disposed.
+    this.metronomeSynth?.dispose();
+    this.metronomeSynth = undefined;
+    this.metronomeGain?.dispose();
+    this.metronomeGain = undefined;
 
     // Stop transport and clear all schedules
     try {

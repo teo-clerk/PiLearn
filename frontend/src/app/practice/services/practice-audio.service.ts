@@ -50,6 +50,14 @@ export class PracticeAudioService {
    */
   private readonly guideVolumeState = signal(0.75);
 
+  /**
+   * 0..1. Loud by default, because the complaint was never that the click was too
+   * loud — it was that a soundfont percussion sample under a piano is inaudible, which
+   * reads as a metronome that does not work. The learner can bring it down; they could
+   * not previously bring it up.
+   */
+  private readonly metronomeVolumeState = signal(0.8);
+
   private readonly beatState = signal<BeatEvent | null>(null);
   private readonly isReadyState = signal(false);
   private readonly isCountingInState = signal(false);
@@ -67,6 +75,7 @@ export class PracticeAudioService {
 
   readonly guideTrackEnabled = this.guideTrackState.asReadonly();
   readonly guideVolume = this.guideVolumeState.asReadonly();
+  readonly metronomeVolume = this.metronomeVolumeState.asReadonly();
   readonly beat = this.beatState.asReadonly();
   readonly isReady = this.isReadyState.asReadonly();
   readonly isCountingIn = this.isCountingInState.asReadonly();
@@ -252,6 +261,7 @@ export class PracticeAudioService {
     if (!isRhythmStage) {
       this.scheduleGuideTrack(chunk, chunkStartSec, countInSec, scale);
     }
+    this.audio.setMetronomeVolume(this.metronomeVolumeState());
     this.startMetronome(bpm, countInSec);
     this.audio.scheduleEnd(countInSec + chunkEndSec, () => this.handleChunkEnd());
 
@@ -312,6 +322,19 @@ export class PracticeAudioService {
     const clamped = Math.max(0, Math.min(1, volume));
     this.guideVolumeState.set(clamped);
     this.audio.setGuideVolume(clamped);
+  }
+
+  /**
+   * Metronome level, 0..1.
+   *
+   * Applied immediately rather than only at the next run: a learner reaching for this
+   * slider is reacting to what they are hearing right now, and a level that took effect
+   * on the next attempt would read as a control that does nothing.
+   */
+  setMetronomeVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.metronomeVolumeState.set(clamped);
+    this.audio.setMetronomeVolume(clamped);
   }
 
   /**

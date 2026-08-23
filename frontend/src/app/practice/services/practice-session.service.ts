@@ -619,8 +619,12 @@ export class PracticeSessionService {
     const wrong = notes.filter((n) => n.verdict === 'WRONG');
     const missed = notes.filter((n) => n.verdict === 'MISSED');
 
-    const denominator = Math.max(1, notesExpected);
-    const accuracy = correct.length / denominator;
+    // Nothing asked, nothing wrong. A chunk can legitimately expect no notes at all —
+    // a left-hand stage over bars the left hand sits out — and the learner plays it
+    // perfectly by playing nothing. Dividing by a floor of 1 instead scored that as
+    // zero correct out of one imaginary note: 0%, a RETRY, and one rung from a
+    // STEP_DOWN that would drop the tempo over a passage of rests.
+    const accuracy = notesExpected <= 0 ? 1 : correct.length / notesExpected;
 
     const deviations = correct.map((n) => n.deviationMs);
     const mean =

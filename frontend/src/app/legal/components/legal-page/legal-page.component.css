@@ -1,0 +1,91 @@
+/* A reading page, not an app screen: one measure-wide column, generous leading, and
+   nothing competing with the text. */
+
+:host {
+  display: block;
+  padding: 2.5rem 1.25rem 4rem;
+}
+
+.legal {
+  max-width: 46rem;
+  margin: 0 auto;
+}
+
+.legal__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 2rem;
+}
+
+.legal__tab {
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  color: inherit;
+  font-size: 0.875rem;
+  text-decoration: none;
+  opacity: 0.7;
+}
+
+.legal__tab:hover { opacity: 1; }
+
+.legal__tab--active {
+  opacity: 1;
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.legal__doc {
+  line-height: 1.7;
+  /* The documents are prose with links in them; anything narrower than this reads as a
+     column of fragments, anything wider loses the line. */
+  font-size: 1rem;
+}
+
+/* Deep selectors: the document body is set by `innerHTML`, so it carries no component
+   attribute for the emulated encapsulation to match. */
+.legal__doc ::ng-deep h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.875rem;
+  line-height: 1.2;
+}
+
+.legal__doc ::ng-deep h2 {
+  margin: 2.25rem 0 0.75rem;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.legal__doc ::ng-deep h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.0625rem;
+}
+
+.legal__doc ::ng-deep p,
+.legal__doc ::ng-deep li { margin: 0 0 0.875rem; }
+
+.legal__doc ::ng-deep ul { padding-left: 1.25rem; }
+
+.legal__doc ::ng-deep a { color: inherit; text-underline-offset: 0.15em; }
+
+.legal__doc ::ng-deep strong { font-weight: 700; }
+
+/* The date line under each title. */
+.legal__doc ::ng-deep h1 + p em { opacity: 0.65; font-size: 0.875rem; }
+
+/* Pulled out because it is the promise the page exists to make. */
+.legal__doc ::ng-deep blockquote {
+  margin: 1.25rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid currentColor;
+  border-radius: 0 0.375rem 0.375rem 0;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.legal__doc ::ng-deep blockquote p:last-child { margin-bottom: 0; }
+
+@media (max-width: 640px) {
+  :host { padding: 1.5rem 1rem 3rem; }
+  .legal__doc ::ng-deep h1 { font-size: 1.5rem; }
+}

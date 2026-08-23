@@ -149,6 +149,24 @@
       Metronome
     </button>
 
+    <!-- The input's own aria-label names it; the toggle beside it is a separate
+         control, so labelling this one by association would announce the wrong thing.
+         Always present rather than revealed by the toggle: a learner turning the click
+         on because they could not hear it needs the level within reach, not one click
+         further away. -->
+    <input
+      class="metronome-volume"
+      type="range"
+      min="0"
+      max="100"
+      step="5"
+      [value]="metronomeVolumePercent()"
+      [disabled]="!metronomeEnabled()"
+      (input)="onMetronomeVolumeInput($event)"
+      aria-label="Metronome volume"
+      [title]="'Metronome volume — ' + metronomeVolumePercent() + '%'"
+    />
+
     <div class="segmented" role="group" aria-label="Count-in bars">
       <span class="segmented__label">Count-in</span>
       @for (bars of countInOptions; track bars) {

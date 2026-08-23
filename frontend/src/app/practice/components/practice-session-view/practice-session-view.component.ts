@@ -599,9 +599,17 @@ export class PracticeSessionViewComponent {
     this.session.setLoop(!this.loopEnabled());
   }
 
+  /**
+   * How many notes this chunk asks of the hand being practised.
+   *
+   * Zero is a real answer, not a broken one: a hands-separate stage over bars where
+   * that hand rests expects nothing, and the scorer reads that as a perfect run. This
+   * used to return a floor of 1, which turned an exercise the learner could not fail
+   * into 0% and a RETRY.
+   */
   private expectedNoteCountForChunk(): number {
     const chunk = this.session.currentChunk();
-    if (!chunk) return 1;
+    if (!chunk) return 0;
 
     const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
     const mode = this.session.handMode();
@@ -613,7 +621,7 @@ export class PracticeSessionViewComponent {
           ? step.pitches.length
           : step.hands.filter((hand) => hand === mode).length;
     }
-    return Math.max(1, count);
+    return count;
   }
 
   // ── Summary overlay ────────────────────────────────────────────────────────

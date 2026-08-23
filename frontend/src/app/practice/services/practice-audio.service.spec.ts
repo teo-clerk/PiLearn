@@ -42,7 +42,8 @@ describe('PracticeAudioService metronome', () => {
       'initSoundFont', 'isAudioBlocked', 'onAudioStateChange', 'schedule',
       'scheduleRepeat', 'scheduleDraw', 'scheduleEnd', 'startCountIn', 'start', 'stop',
       'clearSchedule', 'stopAllGuideNotes', 'playMetronomeClick', 'setGuideInstrument',
-      'setGuideVolume', 'getCurrentTime', 'playGuideNote', 'stopGuideNote',
+      'setGuideVolume', 'setMetronomeVolume', 'getCurrentTime', 'playGuideNote',
+      'stopGuideNote',
     ]);
     player.initSoundFont.and.resolveTo(undefined as never);
     player.isAudioBlocked.and.returnValue(false);

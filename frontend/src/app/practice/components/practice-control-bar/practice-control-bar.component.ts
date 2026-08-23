@@ -79,6 +79,9 @@ export class PracticeControlBarComponent {
 
   readonly guideTrackEnabled = this.audio.guideTrackEnabled;
   readonly guideVolumePercent = computed(() => Math.round(this.audio.guideVolume() * 100));
+  readonly metronomeVolumePercent = computed(
+    () => Math.round(this.audio.metronomeVolume() * 100),
+  );
 
   readonly handModes: readonly HandMode[] = ['LEFT', 'BOTH', 'RIGHT'];
   readonly countInOptions: readonly CountInBars[] = [0, 1, 2];
@@ -140,6 +143,11 @@ export class PracticeControlBarComponent {
   onGuideVolumeInput(event: Event): void {
     const value = Number((event.target as HTMLInputElement).value);
     if (Number.isFinite(value)) this.audio.setGuideVolume(value / 100);
+  }
+
+  onMetronomeVolumeInput(event: Event): void {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) this.audio.setMetronomeVolume(value / 100);
   }
 
   toggleMetronome(): void {

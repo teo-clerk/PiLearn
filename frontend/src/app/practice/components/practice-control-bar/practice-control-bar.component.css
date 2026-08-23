@@ -297,13 +297,19 @@
 }
 
 .tempo input[type='range'],
-.guide-volume {
+.guide-volume,
+.metronome-volume {
   width: 6rem;
   flex: none;
   accent-color: var(--c-acc);
 }
 
-.guide-volume { width: 4.5rem; }
+.guide-volume,
+.metronome-volume { width: 4.5rem; }
+
+/* Dimmed rather than hidden while the click is off, so the row does not reflow every
+   time the metronome is toggled. */
+.metronome-volume:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .segmented {
   gap: 0.25rem;
@@ -360,6 +366,7 @@
    its icon and its title. */
 @media (max-width: 1200px) {
   .guide-volume { display: none; }
+  .metronome-volume { width: 3.5rem; }
   .tempo__value { min-width: 5.5rem; font-size: 0.6875rem; }
   .tempo input[type='range'] { width: 4.5rem; }
 }
