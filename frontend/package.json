@@ -13,7 +13,11 @@
     "generate:api": "openapi-generator-cli generate -i ../openapi/api.yaml -g typescript-angular -o src/app/core/api --additional-properties=ngVersion=17.0.0",
     "prestart": "npm run generate:api",
     "generate:sitemap": "node scripts/generate-sitemap.js",
-    "dev": "npm start"
+    "dev": "npm start",
+    "serve:e2e": "BASE_PATH='http://localhost:8080' ng serve --proxy-config proxy.conf.json --port 4200",
+    "e2e": "playwright test",
+    "e2e:headed": "playwright test --headed",
+    "e2e:report": "playwright show-report"
   },
   "private": true,
   "dependencies": {

@@ -1,6 +1,7 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { catchError, of, tap } from 'rxjs';
+import { SKIP_AUTH_REDIRECT } from '../../account/interceptors/auth.interceptor';
 import { GuestSessionService } from '../../core/session/guest-session.service';
 import { environment } from '../../../environments/environment';
 
@@ -115,10 +116,16 @@ export class MyScoresService {
     },
   ): void {
     this.http
-      .post<void>(`${this.baseUrl}/api/v1/scores/${scoreId}/progress`, {
-        ...checkpoint,
-        guestSessionId: this.guestSession.sessionId(),
-      })
+      .post<void>(
+        `${this.baseUrl}/api/v1/scores/${scoreId}/progress`,
+        { ...checkpoint, guestSessionId: this.guestSession.sessionId() },
+        // Swallowing the error here was not enough on its own: the auth interceptor
+        // runs first, and on a 403 — which is what the backend correctly answers when
+        // the score belongs to another browser's guest session — it cleared the
+        // session and routed to the login page, throwing the learner off the practice
+        // surface between one bar and the next.
+        { context: new HttpContext().set(SKIP_AUTH_REDIRECT, true) },
+      )
       .pipe(
         // A checkpoint that fails to save is not worth interrupting a practice session
         // for. The learner loses their place, not their work, and the next checkpoint

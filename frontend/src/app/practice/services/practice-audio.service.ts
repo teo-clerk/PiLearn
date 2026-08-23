@@ -105,6 +105,28 @@ export class PracticeAudioService {
   private transportScheduled = false;
 
   /**
+   * Identifies the run of {@link startChunk} that is allowed to finish.
+   *
+   * `startChunk` awaits — for the soundfont, and again for the audio context to resume —
+   * and everything after those awaits used to run no matter what happened during them.
+   * Pressing Stop while the soundfont was still downloading therefore stopped nothing:
+   * the click ran to completion, the button flipped back to Play, and then the pending
+   * `startChunk` resumed and started the transport. The music began *after* Stop, with
+   * no Stop button left on screen to press.
+   *
+   * {@link stop} bumps this; a run whose token no longer matches abandons quietly.
+   */
+  private startToken = 0;
+
+  /**
+   * Pending timer that clears the "counting in" flag.
+   *
+   * Held so a stop can cancel it. Otherwise it survives the stop and fires during the
+   * *next* attempt, turning the indicator off while that count-in is still running.
+   */
+  private countInTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
    * Load the soundfont.
    *
    * Idempotent and safe to call ahead of the first play; `PlayerAudioService` caches
@@ -171,19 +193,26 @@ export class PracticeAudioService {
     const chunk = this.session.currentChunk();
     if (!chunk) return;
 
+    const token = ++this.startToken;
+
     // In WAIT mode there is no transport at all. The learner's own playing moves the
     // cursor (see WaitGateService), so scheduling a clock here would drag it away from
     // whatever note they are still hunting for — which is the exact opposite of what
     // the mode promises.
     if (this.session.practiceMode() === 'WAIT') {
       await this.prepare();
+      if (token !== this.startToken) return;
       this.stopInternal();
       this.onChunkEnd = onEnd;
-      this.cursor.jumpToMeasure(chunk.startMeasure);
+      // No cursor placement here. `PracticeSessionService.startAttempt` has already put
+      // it at the chunk start and armed the gate to match, and this call — arriving a
+      // microtask later, after the soundfont await — used to undo the half of that it
+      // could reach, leaving the cursor and the gate on different steps.
       return;
     }
 
     await this.prepare();
+    if (token !== this.startToken) return;
     this.stopInternal();
     this.onChunkEnd = onEnd;
 
@@ -205,6 +234,7 @@ export class PracticeAudioService {
       (lastStep.start_sec - chunkStartSec + this.stepDurationSec(lastStep)) * scale;
 
     const countInSec = await this.runCountIn(bpm);
+    if (token !== this.startToken) return;
 
     // Remember the mapping so input handlers can ask when a step is due on THIS clock.
     this.chunkStartSec = chunkStartSec;
@@ -225,8 +255,15 @@ export class PracticeAudioService {
     this.startMetronome(bpm, countInSec);
     this.audio.scheduleEnd(countInSec + chunkEndSec, () => this.handleChunkEnd());
 
-    this.cursor.jumpToMeasure(chunk.startMeasure);
+    // Through the session, so the wait gate follows the cursor. A loop pass re-enters
+    // here without going through `startAttempt`, so this is a real rewind, not a
+    // redundant one — but it has to move both, not just the cursor.
+    this.session.rewindToChunkStart();
     await this.audio.start();
+
+    // A stop that arrived while the context was resuming was already too late to be
+    // seen by the checks above: `PlayerAudioService.start()` had committed. Undo it.
+    if (token !== this.startToken) this.stop();
   }
 
   /**
@@ -306,6 +343,10 @@ export class PracticeAudioService {
   }
 
   stop(): void {
+    // Invalidate any `startChunk` still waiting on the soundfont or on the audio
+    // context. Without this the stop is real but temporary: the pending run resumes
+    // afterwards and starts the transport the learner just stopped.
+    this.startToken += 1;
     this.stopInternal();
     this.audio.stop();
     this.cursor.reset();
@@ -355,9 +396,14 @@ export class PracticeAudioService {
     );
 
     // `startCountIn` returns the offset in seconds; clear the flag once it elapses so
-    // the UI can stop showing "counting in".
+    // the UI can stop showing "counting in". Held so a stop can cancel it — an orphan
+    // timer fires during the next attempt and turns that count-in's indicator off.
     const offsetSec = typeof offset === 'number' ? offset : 0;
-    setTimeout(() => this.isCountingInState.set(false), offsetSec * 1000);
+    this.clearCountInTimer();
+    this.countInTimer = setTimeout(() => {
+      this.countInTimer = null;
+      this.isCountingInState.set(false);
+    }, offsetSec * 1000);
     return offsetSec;
   }
 
@@ -499,6 +545,13 @@ export class PracticeAudioService {
     this.transportScheduled = false;
     this.beatCounter = 0;
     this.audio.clearSchedule();
+    this.clearCountInTimer();
     this.isCountingInState.set(false);
+  }
+
+  private clearCountInTimer(): void {
+    if (this.countInTimer === null) return;
+    clearTimeout(this.countInTimer);
+    this.countInTimer = null;
   }
 }

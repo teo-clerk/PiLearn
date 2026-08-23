@@ -19,6 +19,8 @@ import { PracticeSessionService } from './practice-session.service';
 describe('PracticeAudioService metronome', () => {
   let audio: PracticeAudioService;
   let player: jasmine.SpyObj<PlayerAudioService>;
+  let rewindToChunkStart: jasmine.Spy;
+  let jumpToMeasure: jasmine.Spy;
 
   const practiceMode = signal<'FLOW' | 'WAIT' | 'RHYTHM'>('FLOW');
   const currentChunk = signal<{ startMeasure: number; endMeasure: number } | null>({
@@ -34,6 +36,8 @@ describe('PracticeAudioService metronome', () => {
   ];
 
   beforeEach(() => {
+    rewindToChunkStart = jasmine.createSpy('rewindToChunkStart');
+    jumpToMeasure = jasmine.createSpy('jumpToMeasure');
     player = jasmine.createSpyObj<PlayerAudioService>('PlayerAudioService', [
       'initSoundFont', 'isAudioBlocked', 'onAudioStateChange', 'schedule',
       'scheduleRepeat', 'scheduleDraw', 'scheduleEnd', 'startCountIn', 'start', 'stop',
@@ -63,12 +67,13 @@ describe('PracticeAudioService metronome', () => {
             handMode: () => 'BOTH',
             currentStage: () => null,
             roadmap: () => ({ targetTempoBpm: 60 }),
+            rewindToChunkStart,
           },
         },
         {
           provide: AlignmentCursorService,
           useValue: {
-            jumpToMeasure: () => undefined,
+            jumpToMeasure,
             syncToTick: () => undefined,
             stepIndexForMeasure: () => 0,
             stepsInRange: () => steps,
@@ -136,5 +141,50 @@ describe('PracticeAudioService metronome', () => {
     player.scheduleRepeat.calls.reset();
     await audio.startChunk(() => undefined);
     expect(player.scheduleRepeat).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * Rewinding is the session's job, because the wait gate has to move with the cursor.
+   * Calling `cursor.jumpToMeasure` from here left the two on different steps, and on a
+   * stage that opens with a rest for the practising hand nothing on screen was ever
+   * highlighted again.
+   */
+  it('rewinds through the session rather than moving the cursor behind its back', async () => {
+    await audio.startChunk(() => undefined);
+
+    expect(rewindToChunkStart).toHaveBeenCalled();
+    expect(jumpToMeasure).not.toHaveBeenCalled();
+  });
+
+  it('does not place the cursor at all in wait-for-me, where the session already has', async () => {
+    practiceMode.set('WAIT');
+
+    await audio.startChunk(() => undefined);
+
+    expect(jumpToMeasure).not.toHaveBeenCalled();
+    expect(rewindToChunkStart).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The Stop that was ignored. `startChunk` awaits the soundfont, and everything after
+   * that await used to run regardless — so a stop during the download was undone by the
+   * pending start, and the transport began with no Stop button left on screen.
+   */
+  it('abandons a start that was stopped while the soundfont was still loading', async () => {
+    let landSoundfont!: () => void;
+    player.initSoundFont.and.returnValue(
+      new Promise<void>((resolve) => {
+        landSoundfont = () => resolve();
+      }) as never,
+    );
+
+    const starting = audio.startChunk(() => undefined);
+    audio.stop();
+    landSoundfont();
+    await starting;
+
+    expect(player.start).not.toHaveBeenCalled();
+    expect(player.scheduleRepeat).not.toHaveBeenCalled();
+    expect(rewindToChunkStart).not.toHaveBeenCalled();
   });
 });

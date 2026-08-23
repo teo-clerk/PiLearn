@@ -350,6 +350,24 @@ export class PracticeSessionService {
     this.attemptCountState.set(0);
     this.resetAttempt();
 
+    this.rewindToChunkStart();
+  }
+
+  /**
+   * Put the cursor at the start of the current chunk and point the gate at it.
+   *
+   * The one way to place the cursor for practice, and the reason it is public: the
+   * audio service also needs to rewind — a loop pass starts the chunk again — and it
+   * used to do that by calling `cursor.jumpToMeasure` itself. That left the gate armed
+   * on wherever the cursor had been a moment earlier, and on any stage whose first step
+   * is a rest for the practising hand the two ended up on different steps entirely: the
+   * screen highlighted nothing while the gate waited for notes from a step the learner
+   * could no longer see. Nothing could satisfy it, so the cursor never moved again.
+   *
+   * Moving the cursor and arming the gate are one operation. Anything that can do the
+   * first without the second is a way to reproduce that bug.
+   */
+  rewindToChunkStart(): void {
     const chunk = this.currentChunk();
     if (chunk) this.cursor.jumpToMeasure(chunk.startMeasure);
     this.armWaitGate();
@@ -379,9 +397,28 @@ export class PracticeSessionService {
     this.attemptStartMs.set(nowMs);
     this.isPlayingState.set(true);
     this.waitChunkCompleteState.set(false);
-    const chunk = this.currentChunk();
-    if (chunk) this.cursor.jumpToMeasure(chunk.startMeasure);
-    this.armWaitGate();
+    this.rewindToChunkStart();
+  }
+
+  /**
+   * Walk away from the attempt without scoring it.
+   *
+   * This service is application scoped and outlives the practice screen, so leaving
+   * mid-attempt used to strand `isPlaying` at true forever. The surface reopened
+   * believing a run was in progress: Play replaced by a Stop for something that was not
+   * running, and the hands, the tempo and both chunk arrows greyed out — every control
+   * on the screen dead, with no way back short of a full page reload.
+   *
+   * Deliberately not {@link finishAttempt}. A learner who navigated away did not
+   * complete a run, and recording a score plus a progress checkpoint for a run they
+   * abandoned would put a result they never earned into their history.
+   */
+  abandonAttempt(): void {
+    this.isPlayingState.set(false);
+    this.waitChunkCompleteState.set(false);
+    this.resetAttempt();
+    this.feedback.reset();
+    this.waitGate.reset();
   }
 
   /**

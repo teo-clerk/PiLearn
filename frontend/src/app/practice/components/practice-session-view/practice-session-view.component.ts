@@ -347,6 +347,11 @@ export class PracticeSessionViewComponent {
       this.qwerty.disable();
       this.audio.stop();
       this.midi.stop();
+      // Before the cursor is detached: the session is application scoped and survives
+      // this component, so an attempt left open here is still open the next time the
+      // surface mounts. That reopened the screen with every control disabled and a
+      // Stop button for a run that was not running — see `abandonAttempt`.
+      this.session.abandonAttempt();
       this.cursor.detach();
       this.scoreService.clear();
     });
@@ -467,9 +472,10 @@ export class PracticeSessionViewComponent {
 
   restartChunk(): void {
     this.audio.stop();
-    const chunk = this.session.currentChunk();
-    if (chunk) this.cursor.jumpToMeasure(chunk.startMeasure);
     this.showSummary.set(false);
+    // No cursor placement here: `start()` runs `startAttempt`, which rewinds the cursor
+    // and re-arms the gate together. Doing half of it here as well is how the two came
+    // apart in the first place.
     this.start();
   }
 
