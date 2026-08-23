@@ -13,8 +13,20 @@ import { AlignmentCursorService } from './alignment-cursor.service';
 import { PracticeFeedbackService } from './practice-feedback.service';
 import { WaitGateService } from './wait-gate.service';
 
-/** The four practice phases a learner navigates between. */
-export type StagePhase = 'HANDS_SEPARATE' | 'CHUNK_DRILL' | 'TEMPO_RAMP' | 'FULL_FLUENCY';
+/**
+ * The practice phases a learner navigates between.
+ *
+ * `RHYTHM_TAP` opens a beginner's drill: the pulse of these bars, on any key, before
+ * pitch is asked for. It has its own phase rather than borrowing another because the
+ * phase is what selects the on-screen explainer, and every other phase's text tells the
+ * learner to play the right notes — advice that is actively wrong here.
+ */
+export type StagePhase =
+  | 'RHYTHM_TAP'
+  | 'HANDS_SEPARATE'
+  | 'CHUNK_DRILL'
+  | 'TEMPO_RAMP'
+  | 'FULL_FLUENCY';
 
 /** Bars of count-in before an attempt starts. 0 disables it. */
 export type CountInBars = 0 | 1 | 2;
@@ -33,6 +45,24 @@ export const PERFECT_WINDOW_MS = 200;
  * frozen tab.
  */
 const MAX_REST_SKIP = 512;
+
+/**
+ * How many steps one burst of playing may carry the cursor through.
+ *
+ * The chord window holds only what was played in the last few milliseconds, so this is a
+ * safety net rather than a policy — but without it a document with a run of identical
+ * steps could spin here.
+ */
+const MAX_CHORD_CARRY = 8;
+
+/**
+ * How far ahead a note may be "part of this chord".
+ *
+ * One step. Two is playing ahead rather than playing together, and forgiving it would
+ * mean the learner could run the cursor forward by guessing what comes next.
+ */
+const CHORD_LOOKAHEAD_STEPS = 1;
+
 export const GOOD_WINDOW_MS = 600;
 
 export interface PlayedNote {
@@ -202,6 +232,9 @@ export class PracticeSessionService {
     if (!resolved) return 'HANDS_SEPARATE';
 
     const { stage, chunk } = resolved;
+    // Before the hand check: a rhythm stage is nominally BOTH hands, but which hands are
+    // involved is not what it is about.
+    if (stage.mode === 'RHYTHM') return 'RHYTHM_TAP';
     if (stage.handMode !== 'BOTH') return 'HANDS_SEPARATE';
     if (stage.mode === 'WAIT') return 'CHUNK_DRILL';
 
@@ -212,7 +245,7 @@ export class PracticeSessionService {
   /** First stage index of each phase, for the header tabs. -1 when a phase is absent. */
   readonly phaseEntryPoints = computed<Record<StagePhase, number>>(() => {
     const entries: Record<StagePhase, number> = {
-      HANDS_SEPARATE: -1, CHUNK_DRILL: -1, TEMPO_RAMP: -1, FULL_FLUENCY: -1,
+      RHYTHM_TAP: -1, HANDS_SEPARATE: -1, CHUNK_DRILL: -1, TEMPO_RAMP: -1, FULL_FLUENCY: -1,
     };
     const chunk = this.currentChunk();
     if (!chunk) return entries;
@@ -224,9 +257,10 @@ export class PracticeSessionService {
       if (resolved.chunk.ordinal !== chunk.ordinal) continue;
       const { stage } = resolved;
       const phase: StagePhase =
-        stage.handMode !== 'BOTH' ? 'HANDS_SEPARATE'
-          : stage.mode === 'WAIT' ? 'CHUNK_DRILL'
-            : stage.tempoBpm >= target ? 'FULL_FLUENCY' : 'TEMPO_RAMP';
+        stage.mode === 'RHYTHM' ? 'RHYTHM_TAP'
+          : stage.handMode !== 'BOTH' ? 'HANDS_SEPARATE'
+            : stage.mode === 'WAIT' ? 'CHUNK_DRILL'
+              : stage.tempoBpm >= target ? 'FULL_FLUENCY' : 'TEMPO_RAMP';
       if (entries[phase] === -1) entries[phase] = resolved.globalIndex;
     }
     return entries;
@@ -477,6 +511,14 @@ export class PracticeSessionService {
       // ahead is not early, it is the wrong note.
       verdict = 'EARLY';
       deviation = -PERFECT_WINDOW_MS;
+    } else if (this.isRolledChordNote(midi)) {
+      // The next step's note, reached while finishing this one. A melody note over a
+      // held chord is usually its own alignment step a few ticks later, so playing the
+      // two together — which is how the music is written — put one of them here. It was
+      // scored WRONG, and then demanded again a few milliseconds afterwards when its own
+      // step armed: the same press punished and ignored at once, and a correctly played
+      // bar reading 80%. The gate holds it and spends it on the step that wants it.
+      verdict = 'CORRECT';
     } else {
       verdict = 'WRONG';
     }
@@ -497,8 +539,32 @@ export class PracticeSessionService {
     // through this method, and a copy in each is a copy that can be forgotten.
     this.feedback.register(midi, verdict, handFiltered);
 
-    this.advanceIfStepSatisfied(midi);
+    this.advanceIfStepSatisfied(midi, atMs);
     return verdict;
+  }
+
+  /**
+   * Is this a note of the step immediately ahead, played as part of the current chord?
+   *
+   * Only one step of lookahead, and only where there is no clock. Two steps ahead is
+   * playing ahead rather than playing together, and in FLOW the EARLY verdict above
+   * already says the same thing with a measured deviation attached.
+   *
+   * Whether it is actually carried is the gate's decision and depends on
+   * {@link CHORD_WINDOW_MS}; a learner slow enough to fall outside that window gets the
+   * note back rather than having a step skipped for them.
+   */
+  private isRolledChordNote(midi: number): boolean {
+    if (this.practiceMode() !== 'WAIT') return false;
+
+    // Hand-filtered, because in a hands-separate stage the other hand's line is not part
+    // of the exercise. A left-hand note played during a right-hand drill is not a rolled
+    // chord; it is a note from music the learner was told to leave alone, and excusing it
+    // would also walk the cursor forward on it.
+    const mode = this.handMode();
+    const hand: Hand | null = mode === 'BOTH' ? null : mode === 'RIGHT' ? 'RIGHT' : 'LEFT';
+
+    return this.cursor.isPitchExpectedNearby(midi, CHORD_LOOKAHEAD_STEPS, hand);
   }
 
   /**
@@ -525,35 +591,58 @@ export class PracticeSessionService {
    * in the handlers instead would mean three copies, and the third one would be the one
    * that got forgotten.
    */
-  private advanceIfStepSatisfied(midi: number): void {
+  private advanceIfStepSatisfied(midi: number, atMs: number): void {
     const mode = this.practiceMode();
     if (mode === 'FLOW') return;
 
     // RHYTHM ignores pitch entirely; WAIT needs the actual notes.
-    const satisfied =
-      mode === 'RHYTHM' ? this.waitGate.registerAnyKey() : this.waitGate.register(midi);
+    const satisfied = mode === 'RHYTHM'
+      ? this.waitGate.registerAnyKey()
+      : this.waitGate.register(midi, atMs);
 
     if (!satisfied) return;
 
-    // Capture before advancing: at the very end of the piece `next()` is a no-op, so
+    this.advanceStep(atMs);
+  }
+
+  /**
+   * Move on, and keep moving while the step landed on has already been played.
+   *
+   * The loop is what makes the chord window mean anything. A learner who rolls a chord
+   * across a step boundary has, by the time the first step opens, already played the
+   * second — so the gate arms on it complete, and stopping there would leave the cursor
+   * a step behind the music with nothing outstanding to move it.
+   *
+   * Bounded for the same reason {@link MAX_REST_SKIP} is: the window can only hold a
+   * handful of notes, so a long run here means something is wrong and stopping beats a
+   * frozen tab.
+   */
+  private advanceStep(atMs: number): void {
+    // Captured before advancing: at the very end of the piece `next()` is a no-op, so
     // asking afterwards whether we ran out would always say no.
     const chunk = this.currentChunk();
-    const endOfPiece = this.cursor.isAtLastStep();
 
-    this.cursor.next();
-    this.armWaitGate();
+    for (let carried = 0; carried < MAX_CHORD_CARRY; carried += 1) {
+      const endOfPiece = this.cursor.isAtLastStep();
 
-    const pastChunkEnd =
-      chunk !== null && this.cursor.currentMeasure() > chunk.endMeasure;
+      this.cursor.next();
+      this.armWaitGate(atMs);
 
-    if (endOfPiece || pastChunkEnd) {
-      this.waitChunkCompleteState.set(true);
+      const pastChunkEnd =
+        chunk !== null && this.cursor.currentMeasure() > chunk.endMeasure;
+
+      if (endOfPiece || pastChunkEnd) {
+        this.waitChunkCompleteState.set(true);
+        return;
+      }
+
+      if (!this.waitGate.isComplete()) return;
     }
   }
 
   /** Point the gate at whatever the cursor is now waiting for. */
-  private armWaitGate(): void {
-    this.waitGate.arm(this.handMode());
+  private armWaitGate(atMs: number = performance.now()): void {
+    this.waitGate.arm(this.handMode(), atMs);
     this.skipRestsForActiveHand();
   }
 
@@ -592,7 +681,7 @@ export class PracticeSessionService {
         return;
       }
 
-      this.waitGate.arm(this.handMode());
+      this.waitGate.arm(this.handMode(), performance.now());
     }
   }
 

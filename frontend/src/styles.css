@@ -331,14 +331,35 @@ select.input-field {
 	cursor: pointer;
 }
 
-/* Titles - matching the strong red Swiss911 usage */
+/* ── Page titles ─────────────────────────────────────────────────────────────
+   Shared by eleven screens — import, the music search, open-a-file, exercises,
+   account and score info — which is why this is retheming the one class rather
+   than eleven templates.
+
+   It used to be `text-6xl md:text-7xl text-red-500 font-swiss911` with a red drop
+   shadow: 72px of condensed scarlet, inherited from PianoML, reading as an error
+   banner on a slate app and dwarfing the content under it. "Import Music Work"
+   was three times the height of the form it labelled.
+
+   Now it is a heading: the app's own text colour, a size that scales with the
+   viewport and stops well short of shouting, and no shadow. Red is left to mean
+   what it means everywhere else in PiLearn — something has gone wrong. */
 .page-title {
-	@apply mt-4 pb-2 text-6xl md:text-7xl text-red-500 tracking-[0.04em] font-swiss911;
-	text-shadow: 0 2px 4px rgba(185, 28, 28, 0.3);
+	margin-top: 1rem;
+	padding-bottom: 0.5rem;
+	font-size: clamp(1.5rem, 1.15rem + 1.6vw, 2.125rem);
+	line-height: 1.15;
+	font-weight: 650;
+	letter-spacing: -0.011em;
+	color: var(--color-text, #f4f4f5);
 }
 
 .page-sub-title {
-	@apply pb-1 text-base md:text-lg text-neutral-400 tracking-[0.01em] font-normal;
+	padding-bottom: 0.25rem;
+	font-size: 1rem;
+	line-height: 1.5;
+	font-weight: 400;
+	color: var(--color-text-muted, #a1a1aa);
 }
 
 hr {
@@ -409,8 +430,9 @@ beacon-overlay .beacon-step-indicator {
   @apply text-emerald-400 font-mono;
 }
 
+/* The tour title, in the app's own voice rather than PianoML's condensed scarlet. */
 beacon-overlay .beacon-title {
-  @apply font-swiss911 tracking-wider text-red-500;
+  @apply text-base font-semibold tracking-normal text-neutral-100;
 }
 
 beacon-overlay .beacon-btn-next {

@@ -1,6 +1,43 @@
 @reference "tailwindcss";
-th {
-	@apply font-bold;
+
+/* ── Track table ─────────────────────────────────────────────────────────────
+   Was `border border-gray-400` on the table and `border-gray-300` on all 25
+   cells: Tailwind's light-mode grey, which on a slate surface draws a bright
+   wireframe over the content instead of separating it. Rows are separated by a
+   single hairline in the app's own border colour now, and the header sits on the
+   sunken surface so the eye finds it without a box around every cell. */
+.track-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.9375rem;
+	color: var(--color-text, #f4f4f5);
+}
+
+.track-table th,
+.track-table td {
+	padding: 0.5rem 0.75rem;
+	text-align: left;
+	border-bottom: 1px solid var(--color-border, #35353b);
+}
+
+.track-table th {
+	font-weight: 600;
+	font-size: 0.8125rem;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--color-text-muted, #a1a1aa);
+	background: var(--color-surface-sunken, #0c0c0e);
+}
+
+.track-table tbody tr:last-child td {
+	border-bottom: none;
+}
+
+.track-table__caption {
+	margin-bottom: 0.5rem;
+	font-size: 1.0625rem;
+	font-weight: 600;
+	color: var(--color-text, #f4f4f5);
 }
 
 .svg-icon {

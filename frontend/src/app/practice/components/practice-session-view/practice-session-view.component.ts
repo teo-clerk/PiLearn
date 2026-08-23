@@ -15,7 +15,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { HostListener } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from '../../../account/services/auth.service';
-import { ScoreDocumentService } from '../../../core/score/score-document.service';
+import { ScoreDocumentService, ScoreNotFoundError } from '../../../core/score/score-document.service';
 import { AlignmentCursorService } from '../../services/alignment-cursor.service';
 import { PracticeAudioService } from '../../services/practice-audio.service';
 import { PracticeQwertyService } from '../../services/practice-qwerty.service';
@@ -385,12 +385,33 @@ export class PracticeSessionViewComponent {
           this.isBootstrapping.set(false);
         },
         error: (cause: unknown) => {
+          if (cause instanceof ScoreNotFoundError) {
+            this.leaveGhostScore(cause.scoreId);
+            return;
+          }
           this.bootstrapError.set(
             cause instanceof Error ? cause.message : 'The score could not be loaded.',
           );
           this.isBootstrapping.set(false);
         },
       });
+  }
+
+  /**
+   * The score is gone. Take the learner back to their library and forget it.
+   *
+   * Silent, because there is nothing here for them to decide. An error panel on a score
+   * that does not exist offers a retry that cannot succeed and a screen with no exit but
+   * the back button — which returns to a library still listing the same dead entry, ready
+   * to be clicked again.
+   *
+   * The library holds its list for the browser session, so dropping the row here is what
+   * stops the loop; the next real load will re-fetch from the backend either way.
+   */
+  private leaveGhostScore(scoreId: string): void {
+    this.isBootstrapping.set(false);
+    this.myScores.forget(scoreId);
+    void this.router.navigate(['/library/my-scores'], { replaceUrl: true });
   }
 
   // ── Transport ──────────────────────────────────────────────────────────────

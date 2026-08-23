@@ -148,6 +148,51 @@ test.describe('the practice toolbar', () => {
   });
 });
 
+test.describe('a score the backend no longer has', () => {
+  /**
+   * The ghost. A library entry is fetched once and held for the browser session, so a
+   * score deleted underneath it — a wiped development database, a second tab, an expired
+   * guest session — is still on the shelf and still clickable. Opening it used to leave
+   * the learner on the practice surface staring at "Score not found or not yet
+   * processed", with no way out but the back button, which returned them to a library
+   * still offering the same dead entry.
+   */
+  test('sends the learner back to their library instead of a dead screen', async ({ page }) => {
+    const guard = watchConsole(page);
+
+    // A well-formed id the backend has never heard of, which is exactly what a deleted
+    // score looks like from here.
+    await page.goto('/practice/00000000-dead-4000-8000-000000000000');
+
+    await page.waitForURL(/\/library/, { timeout: 30_000 });
+    await expect(page.locator('app-my-scores, app-library-home')).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // Not an error panel, and not a blank page.
+    await expect(page.locator('.bootstrap-error, .error-panel')).toHaveCount(0);
+    expect(guard.pageErrors).toEqual([]);
+  });
+
+  /**
+   * `replaceUrl` matters: without it the dead score is the previous history entry, so
+   * the first thing a learner presses after being redirected takes them straight back
+   * into it.
+   */
+  test('does not leave the dead score in the back button', async ({ page }) => {
+    await page.goto('/library/my-scores');
+    await page.waitForSelector('app-my-scores, app-library-home', { timeout: 60_000 });
+
+    await page.goto('/practice/00000000-dead-4000-8000-000000000000');
+    await page.waitForURL(/\/library/, { timeout: 30_000 });
+
+    await page.goBack();
+    await page.waitForTimeout(1_500);
+
+    expect(page.url()).not.toContain('/practice/');
+  });
+});
+
 test.describe('the legal documents', () => {
   for (const [route, heading] of [
     ['/legal', 'Legal Notice'],

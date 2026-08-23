@@ -35,6 +35,22 @@ export interface ScoreLoadState {
  * index is fetched separately and eagerly: it is small, it is on the hot path for the
  * cursor, and the full document is only needed once the practice surface opens.
  */
+/**
+ * The score is not there.
+ *
+ * Distinct from a general failure because the answer is different: a score the backend
+ * does not have will not appear on a retry, and the learner is better served by being
+ * taken back to their library than by being left on a practice screen for a piece that
+ * does not exist. Everything else — a 500, a dropped connection — is worth retrying and
+ * must never cause anything to be forgotten.
+ */
+export class ScoreNotFoundError extends Error {
+  constructor(readonly scoreId: string, message: string) {
+    super(message);
+    this.name = 'ScoreNotFoundError';
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class ScoreDocumentService {
   private readonly http = inject(HttpClient);
@@ -271,8 +287,37 @@ export class ScoreDocumentService {
     }
   }
 
+  /**
+   * Re-throw a failed fetch, keeping what kind of failure it was.
+   *
+   * A 404 becomes a {@link ScoreNotFoundError} rather than an `Error` carrying a
+   * sentence. The caller has to act differently on it — a score that is gone should take
+   * the learner back to their library and be forgotten, while a broken server should not
+   * delete anything — and the only way to tell them apart used to be to match on prose.
+   */
   private rethrow(error: unknown, what: string): Observable<never> {
-    return throwError(() => new Error(`${this.messageFor(error)} (${what})`));
+    const message = `${this.messageFor(error)} (${what})`;
+
+    if (error instanceof HttpErrorResponse && error.status === 404) {
+      // Evicted, or the cached observable replays this 404 for the rest of the session:
+      // a score re-uploaded under the same id would never load, and the cleanup that
+      // follows a not-found would be acting on a stale answer.
+      this.invalidate(this.scoreIdOf(what));
+      return throwError(() => new ScoreNotFoundError(this.scoreIdOf(what), message));
+    }
+
+    return throwError(() => new Error(message));
+  }
+
+  /**
+   * Recover the score id from the label passed to {@link rethrow}.
+   *
+   * The label is built at each call site as `score <id>`, `score <id> musicxml`, and so
+   * on. Parsing it back is not elegant, but the alternative is threading the id through
+   * five call sites for the sake of one error path.
+   */
+  private scoreIdOf(what: string): string {
+    return what.split(' ')[1] ?? '';
   }
 
   private messageFor(error: unknown): string {

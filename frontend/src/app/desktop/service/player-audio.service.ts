@@ -80,7 +80,17 @@ export class PlayerAudioService implements OnDestroy {
    * been built, and warning about it would show the banner to everyone on page load.
    */
   isAudioBlocked(): boolean {
-    return this.audioContext?.state === 'suspended';
+    // Both contexts, because they are not always the same one. Tone keeps its own until
+    // `setContext` moves it onto ours, and a transport scheduled against a suspended
+    // Tone context makes no sound however healthy the native one looks.
+    if (this.audioContext?.state === 'suspended') return true;
+
+    try {
+      return Tone.getContext().state === 'suspended';
+    } catch {
+      // Tone has no context yet. Nothing is blocked; nothing has been built.
+      return false;
+    }
   }
 
   /**
@@ -115,10 +125,19 @@ export class PlayerAudioService implements OnDestroy {
    */
   async unlock(): Promise<void> {
     const context = this.ensureSharedContext();
-    if (context.state === 'suspended') {
-      await context.resume();
-    }
-    await Tone.start();
+
+    // Both resume calls are issued before the first `await`, so they run inside the call
+    // stack of the gesture that triggered this. Firefox grants transient user activation
+    // for the task the event was dispatched on and nothing after it: awaiting the native
+    // resume first — which is what this used to do — meant `Tone.start()` ran a microtask
+    // later, outside the activation, and could be refused with no error anyone saw.
+    const resumed = context.state === 'suspended'
+      ? context.resume()
+      : Promise.resolve();
+    const started = Tone.start();
+
+    await resumed;
+    await started;
 
     if (!this.spessasynth) {
       await this.initSoundFont();
@@ -143,9 +162,50 @@ export class PlayerAudioService implements OnDestroy {
   private ensureSharedContext(): AudioContext {
     if (!this.audioContext) {
       this.audioContext = new AudioContext();
+      this.shimAudioListener(this.audioContext);
       Tone.setContext(new Tone.Context(this.audioContext));
     }
     return this.audioContext;
+  }
+
+  /**
+   * Give Firefox's AudioListener the AudioParams Tone insists on.
+   *
+   * Tone initialises a `Listener` for every context it is handed, and that constructor
+   * reads nine AudioParams off `rawContext.listener` — `positionX`, `forwardX`, `upX`
+   * and the rest. Firefox implements none of them: its AudioListener still only has the
+   * deprecated `setPosition()` / `setOrientation()` methods. Tone asserts, throws
+   * "param must be an AudioParam", and `Tone.setContext` fails.
+   *
+   * Everything downstream then fails silently, which is why this was so hard to see from
+   * the outside: the soundfont never loads, the transport never starts, `unlock()`
+   * rejects so the "click to enable audio" button does nothing, and the native context
+   * reports `running` throughout — so the app has no idea anything is wrong and the
+   * learner gets a working-looking screen that makes no sound at all.
+   *
+   * The params are real ones, taken from gain nodes that are connected to nothing. Tone
+   * writes zeroes into them at startup and neither we nor it ever reads them back: this
+   * app has no 3D panning, and `Listener` is only constructed because Tone builds it for
+   * every context whether or not anyone asked.
+   */
+  private shimAudioListener(context: AudioContext): void {
+    const listener = context.listener as unknown as Record<string, unknown>;
+    if (listener['positionX'] !== undefined) return;   // Chromium, Safari — nothing to do.
+
+    const axes = [
+      'positionX', 'positionY', 'positionZ',
+      'forwardX', 'forwardY', 'forwardZ',
+      'upX', 'upY', 'upZ',
+    ];
+
+    for (const axis of axes) {
+      const spare = context.createGain();
+      Object.defineProperty(listener, axis, {
+        value: spare.gain,
+        writable: false,
+        configurable: true,
+      });
+    }
   }
 
   /**

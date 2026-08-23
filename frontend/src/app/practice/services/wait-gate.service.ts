@@ -13,6 +13,19 @@ export interface WaitGateState {
 }
 
 /**
+ * How long a note stays available to the step after the one it was played during.
+ *
+ * A chord and the note that follows it are frequently adjacent alignment steps a few
+ * ticks apart, and nobody's fingers land on a millisecond boundary. Without this, a
+ * learner who rolled into the next note had it scored wrong and then demanded again a
+ * moment later — the same press punished and ignored at once.
+ *
+ * 150 ms is longer than any chord a person means to play together and far shorter than
+ * the gap between deliberate notes, so it cannot be mistaken for playing ahead.
+ */
+export const CHORD_WINDOW_MS = 150;
+
+/**
  * The gate that makes "Wait-for-Me" mode work.
  *
  * In `WAIT` mode the transport does not move the cursor — this does, and only once the
@@ -24,12 +37,27 @@ export interface WaitGateState {
  * Chords are why this is a set rather than a boolean. A three-note chord is satisfied when
  * all three have sounded, in any order, with any gaps between them — pressing them one at
  * a time is exactly what a beginner does, and is correct.
+ *
+ * The set alone was not enough, because it only ever looked at the step the cursor was
+ * parked on. A chord spread across two steps — which is what a melody note over a held
+ * chord usually is — meant one of the notes always arrived while the gate was pointed
+ * somewhere else, and was thrown away. {@link CHORD_WINDOW_MS} is the fix: notes are
+ * remembered briefly and carried forward to the step that wanted them.
  */
 @Injectable({ providedIn: 'root' })
 export class WaitGateService {
   private readonly cursor = inject(AlignmentCursorService);
 
   private readonly satisfiedState = signal<ReadonlySet<number>>(new Set());
+
+  /**
+   * Pitches heard recently and not yet spent on a step, by the moment they sounded.
+   *
+   * Deliberately not a signal: nothing renders from it, and it is written on every
+   * keypress. Entries are removed as they are claimed, so one press satisfies exactly
+   * one step — a run of repeated notes still has to be played once per note.
+   */
+  private readonly recentlyPlayed = new Map<number, number>();
 
   /** The pitches this step wants, already filtered to the stage's hand. */
   private readonly expectedState = signal<readonly number[]>([]);
@@ -70,11 +98,43 @@ export class WaitGateService {
     () => this.armedState() && this.expectedState().length === 0,
   );
 
-  /** Point the gate at the current step. Call on every cursor move. */
-  arm(handMode: HandMode): void {
-    this.expectedState.set(this.expectedForHand(handMode));
-    this.satisfiedState.set(new Set());
+  /**
+   * Point the gate at the current step. Call on every cursor move.
+   *
+   * @param nowMs when the move happened, on the same clock as {@link register}. Notes
+   *     played within {@link CHORD_WINDOW_MS} of this moment count towards the new step,
+   *     which is what lets a chord rolled across a step boundary be played once rather
+   *     than once per step.
+   */
+  arm(handMode: HandMode, nowMs: number = performance.now()): void {
+    const expected = this.expectedForHand(handMode);
+    this.expectedState.set(expected);
     this.armedState.set(true);
+    this.satisfiedState.set(this.claimRecent(expected, nowMs));
+  }
+
+  /**
+   * Take from the recent buffer whatever this step was waiting for.
+   *
+   * Claimed pitches are removed, so they cannot also satisfy the step after this one.
+   * Everything older than the window is dropped on the way past — the buffer is only
+   * ever a handful of entries, so this costs nothing and needs no timer to prune it.
+   */
+  private claimRecent(expected: readonly number[], nowMs: number): ReadonlySet<number> {
+    const claimed = new Set<number>();
+
+    for (const [midi, atMs] of [...this.recentlyPlayed]) {
+      if (nowMs - atMs > CHORD_WINDOW_MS) {
+        this.recentlyPlayed.delete(midi);
+        continue;
+      }
+      if (expected.includes(midi)) {
+        claimed.add(midi);
+        this.recentlyPlayed.delete(midi);
+      }
+    }
+
+    return claimed;
   }
 
   /**
@@ -86,11 +146,12 @@ export class WaitGateService {
    * does not count — the learner hears it, sees it was not wanted, and tries again. Wiping
    * the two correct notes they already found would be a punishment for exploring.
    */
-  register(midi: number): boolean {
-    if (!this.expectedState().includes(midi)) {
-      return false;
-    }
-    if (this.satisfiedState().has(midi)) {
+  register(midi: number, nowMs: number = performance.now()): boolean {
+    if (!this.expectedState().includes(midi) || this.satisfiedState().has(midi)) {
+      // Not wanted here — but it may be wanted a step or two along, and the learner has
+      // already played it. Hold it briefly so the step that does want it is not made to
+      // ask for a note that has just sounded.
+      this.recentlyPlayed.set(midi, nowMs);
       return false;
     }
 
@@ -113,6 +174,9 @@ export class WaitGateService {
     this.expectedState.set([]);
     this.satisfiedState.set(new Set());
     this.armedState.set(false);
+    // A new attempt owes every note. Carrying presses across a restart would credit the
+    // opening chord of the run to notes played at the end of the last one.
+    this.recentlyPlayed.clear();
   }
 
   private expectedForHand(handMode: HandMode): readonly number[] {

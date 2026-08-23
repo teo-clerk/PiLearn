@@ -27,6 +27,14 @@ interface Slide {
  * the session.
  */
 const PHASE_EXPLAINERS: Readonly<Record<StagePhase, { title: string; body: string; goal: string }>> = {
+  RHYTHM_TAP: {
+    title: 'Tap the rhythm',
+    body:
+      'Any key at all — this stage is about when, not what. Tap along with the click ' +
+      'so the shape of these bars is in your hands before you have to find the notes ' +
+      'as well.',
+    goal: 'One run in time. Wrong notes are not a thing here.',
+  },
   HANDS_SEPARATE: {
     title: 'Hands separate',
     body:

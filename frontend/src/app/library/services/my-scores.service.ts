@@ -103,6 +103,24 @@ export class MyScoresService {
       .subscribe({ complete: () => this.loadingState.set(false) });
   }
 
+  /**
+   * Drop a score the backend no longer has.
+   *
+   * This list is fetched once and then held for the browser session, so anything deleted
+   * underneath it stays on the shelf: a wiped development database, a score removed in
+   * another tab, an expired guest session. The learner clicks it, the practice surface
+   * gets a 404, and without this the same dead entry is still there when they come back
+   * — inviting the same click again.
+   *
+   * Local only, and deliberately so. The row is already gone on the server; this is the
+   * client catching up with it, not asking for anything to be deleted.
+   */
+  forget(scoreId: string): void {
+    this.entriesState.update((entries) =>
+      entries.filter((entry) => entry.scoreId !== scoreId),
+    );
+  }
+
   /** Save where the learner got to. Fire-and-forget: never block practice on it. */
   recordProgress(
     scoreId: string,

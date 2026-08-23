@@ -46,14 +46,47 @@ class ChunkPlannerTest {
   }
 
   @Test
-  @DisplayName("BEGINNER_0 is framed by a rhythm warm-up and an assembly run")
-  void beginnerZeroIsFramed() {
+  @DisplayName("BEGINNER_0 ends with an assembly run over the whole piece")
+  void beginnerZeroEndsWithAssembly() {
     var units = planner.plan(twoPhrases(), 8, SkillLevel.BEGINNER_0);
 
-    assertThat(units.get(0).kind()).isEqualTo(PracticeUnit.Kind.RHYTHM_WARMUP);
-    assertThat(units.get(0).measureCount()).isEqualTo(8);
     assertThat(units.get(units.size() - 1).kind()).isEqualTo(PracticeUnit.Kind.ASSEMBLY);
     assertThat(units.get(units.size() - 1).measureCount()).isEqualTo(8);
+  }
+
+  /**
+   * The regression this replaces. A whole-piece rhythm unit was emitted before any pitch
+   * work, so a 96-bar piece opened on a single exercise asking the learner to tap 945
+   * notes in one unbroken run — before they had played a single bar. Rhythm is now stage
+   * zero of each drill, over that drill's own one or two bars.
+   */
+  @Test
+  @DisplayName("no unit spans the whole piece before the drills")
+  void nothingWholePieceLeadsTheBeginnerPlan() {
+    var units = planner.plan(twoPhrases(), 8, SkillLevel.BEGINNER_0);
+
+    var beforeAssembly = units.subList(0, units.size() - 1);
+
+    assertThat(beforeAssembly)
+        .allSatisfy(unit -> assertThat(unit.measureCount()).isEqualTo(1));
+  }
+
+  /**
+   * A long piece is where this went wrong. Nothing about the plan may scale with the
+   * length of the score except the number of units.
+   */
+  @Test
+  @DisplayName("a 96-bar piece is still practised one bar at a time")
+  void longPieceIsStillBarByBar() {
+    var wholePiece = List.of(new ScoreDocumentChunk(
+        "c0", 0, 0, 95, 96, 5.0, "PHRASE", "All", "CADENCE", List.of(), List.of()));
+
+    var units = planner.plan(wholePiece, 96, SkillLevel.BEGINNER_0);
+
+    assertThat(units).filteredOn(u -> u.kind() == PracticeUnit.Kind.DRILL).hasSize(96);
+    assertThat(units)
+        .filteredOn(u -> u.kind() != PracticeUnit.Kind.ASSEMBLY)
+        .allSatisfy(unit -> assertThat(unit.measureCount()).isEqualTo(1));
   }
 
   @Test

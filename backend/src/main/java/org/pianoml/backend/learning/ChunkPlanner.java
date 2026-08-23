@@ -12,8 +12,15 @@ import java.util.List;
  * <p>The worker segments a score musically — by phrase and cadence — which is the right
  * unit for someone who can already play. It is the wrong unit for a complete novice, for
  * whom a four-bar phrase is not one thing to learn but four. So a beginner's plan
- * subdivides those phrases, and brackets them with two whole-piece units: a rhythm warm-up
- * before any pitch, and an assembly run at the end.
+ * subdivides those phrases, and closes with a whole-piece assembly run.
+ *
+ * <p>The assembly run is the ONLY whole-piece unit, and that is deliberate. There used to
+ * be a second one leading the plan — a rhythm warm-up over every bar in the score — which
+ * on a 96-bar piece opened the learner's first session with a single exercise asking them
+ * to tap 945 notes without stopping. Rhythm is a stage of each drill now, over that
+ * drill's own bar or two; see {@link StageLadderBuilder}. Assembly survives because
+ * playing the piece end to end is genuinely a whole-piece task, and it comes last, after
+ * every bar in it has been drilled.
  *
  * <p>Subdividing here rather than in the worker is deliberate: chunk boundaries need
  * musical analysis and belong with music21, but how finely to slice them is a pedagogical
@@ -33,12 +40,6 @@ public class ChunkPlanner {
     int ordinal = 0;
 
     boolean wholePieceFraming = level == SkillLevel.BEGINNER_0 && measureCount > 0;
-
-    if (wholePieceFraming) {
-      units.add(new PracticeUnit(
-          ordinal++, 0, measureCount - 1, 1.0,
-          "Feel the pulse", PracticeUnit.Kind.RHYTHM_WARMUP));
-    }
 
     for (ScoreDocumentChunk chunk : documentChunks) {
       for (int[] range : subdivide(chunk, level)) {

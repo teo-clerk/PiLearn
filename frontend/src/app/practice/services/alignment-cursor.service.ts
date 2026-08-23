@@ -233,15 +233,26 @@ export class AlignmentCursorService {
    * Used to classify an early note: playing the next chord slightly ahead of the beat
    * is a timing error, not a wrong note, and scoring it as the latter is the fastest
    * way to make a learner distrust the feedback.
+   *
+   * @param hand restrict the search to one stave. A hands-separate stage must not
+   *     forgive a note from the line the learner was told to leave alone.
    */
-  isPitchExpectedNearby(pitch: number, lookahead = 2): boolean {
+  isPitchExpectedNearby(pitch: number, lookahead = 2, hand: Hand | null = null): boolean {
     const alignment = this.index();
     const position = this.stepIndex();
     if (!alignment || position < 0) return false;
 
     const last = Math.min(position + lookahead, alignment.steps.length - 1);
     for (let i = position; i <= last; i++) {
-      if (alignment.steps[i].pitches.includes(pitch)) return true;
+      const step = alignment.steps[i];
+      // `hands` is parallel to `pitches`, so a hand-filtered search has to compare
+      // positions rather than ask whether the pitch appears at all: the same pitch can
+      // be in both staves, and in a hands-separate stage only one of them counts.
+      const found = step.pitches.some(
+        (candidate, position) =>
+          candidate === pitch && (hand === null || step.hands[position] === hand),
+      );
+      if (found) return true;
     }
     return false;
   }

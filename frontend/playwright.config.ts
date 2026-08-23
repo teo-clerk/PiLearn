@@ -43,6 +43,9 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      /* The Firefox spec asserts a Firefox-specific incompatibility; running it here as
+         well proves nothing and doubles the time it takes to say so. */
+      testIgnore: /firefox-audio\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: {
@@ -59,6 +62,35 @@ export default defineConfig({
                a null sink instead of failing to construct. */
             '--mute-audio',
           ],
+        },
+      },
+    },
+
+    /*
+     * Firefox, for the audio path only.
+     *
+     * It is a different Web Audio implementation, not a different skin: Tone builds a
+     * `Listener` for every context it is given and reads nine AudioParams off it that
+     * Firefox does not implement, so `Tone.setContext` threw and every sound in the app
+     * failed at once — silently, with the native context still reporting `running`. That
+     * is invisible to Chromium and to Karma, and it took a real Firefox to find.
+     *
+     * Scoped by `testMatch` to the audio spec: running the whole suite twice would
+     * double a four-minute run to catch a class of bug that only lives here.
+     */
+    {
+      name: 'firefox-audio',
+      testMatch: /firefox-audio\.spec\.ts/,
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions: {
+          firefoxUserPrefs: {
+            /* 5 = block all autoplay, the strictest setting a user can choose. Testing
+               under the permissive default would prove nothing about the policy that
+               broke this. */
+            'media.autoplay.default': 5,
+            'media.autoplay.blocking_policy': 2,
+          },
         },
       },
     },

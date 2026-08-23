@@ -34,34 +34,75 @@ class StageLadderBuilderTest {
     return builder.build(unit, level, 120.0, 50, true, true);
   }
 
+  /**
+   * The stages that ask for notes, in order.
+   *
+   * <p>Selected by mode rather than by position. A beginner's drill now opens on a rhythm
+   * stage, and tests that reached for `stages.get(0)` to mean "the first real stage" broke
+   * on that — for a change in what precedes them, not in what they assert.
+   */
+  private List<RoadmapStage> pitchedStages(List<RoadmapStage> stages) {
+    return stages.stream().filter(s -> s.mode() != StageMode.RHYTHM).toList();
+  }
+
   @Nested
   @DisplayName("BEGINNER_0 — never two new skills at once")
   class BeginnerZero {
 
     @Test
-    @DisplayName("the rhythm warm-up ignores pitch entirely")
+    @DisplayName("the rhythm stage ignores pitch entirely")
     void rhythmStageIsPitchIndependent() {
-      var unit = new PracticeUnit(0, 0, 7, 1.0, "Feel the pulse",
-          PracticeUnit.Kind.RHYTHM_WARMUP);
+      var stages = ladder(SkillLevel.BEGINNER_0, drill());
 
-      var stages = ladder(SkillLevel.BEGINNER_0, unit);
-
-      assertThat(stages).hasSize(1);
       assertThat(stages.get(0).mode()).isEqualTo(StageMode.RHYTHM);
       // Any key counts, so demanding pitch accuracy would fail every attempt.
       assertThat(stages.get(0).criterion().minPitchAccuracy()).isZero();
+    }
+
+    /**
+     * The regression. Rhythm used to be a practice unit of its own covering every bar in
+     * the score, so the first thing a beginner met was one exercise spanning the whole
+     * piece. It is now stage zero of each drill, which means it inherits that drill's
+     * measure range — the same one or two bars the pitch stages use.
+     */
+    @Test
+    @DisplayName("the rhythm stage belongs to the drill, not to the whole piece")
+    void rhythmStageIsPerDrill() {
+      var planner = new ChunkPlanner();
+      var chunks = List.of(new ScoreDocumentChunk(
+          "c0", 0, 0, 95, 96, 5.0, "PHRASE", "All", "CADENCE", List.of(), List.of()));
+
+      var units = planner.plan(chunks, 96, SkillLevel.BEGINNER_0);
+      var drills = units.stream().filter(u -> u.kind() == PracticeUnit.Kind.DRILL).toList();
+
+      // Every drill opens on rhythm, and every one of them is a single bar.
+      assertThat(drills).allSatisfy(unit -> {
+        assertThat(unit.measureCount()).isEqualTo(1);
+        var stages = builder.build(unit, SkillLevel.BEGINNER_0, 120.0, 50, true, true);
+        assertThat(stages.get(0).mode()).isEqualTo(StageMode.RHYTHM);
+      });
+    }
+
+    /** One tap stage per drill, not a run of them. */
+    @Test
+    @DisplayName("a drill has exactly one rhythm stage")
+    void oneRhythmStagePerDrill() {
+      var stages = ladder(SkillLevel.BEGINNER_0, drill());
+
+      assertThat(stages).filteredOn(s -> s.mode() == StageMode.RHYTHM).hasSize(1);
     }
 
     @Test
     @DisplayName("the first pitched stages wait indefinitely and are hands separate")
     void firstPitchedStagesWaitAndSeparate() {
       var stages = ladder(SkillLevel.BEGINNER_0, drill());
+      var pitched = pitchedStages(stages);
 
-      assertThat(stages.get(0).mode()).isEqualTo(StageMode.WAIT);
-      assertThat(stages.get(0).handMode()).isEqualTo("RIGHT");
-      assertThat(stages.get(1).handMode()).isEqualTo("LEFT");
+      assertThat(pitched.get(0).mode()).isEqualTo(StageMode.WAIT);
+      assertThat(pitched.get(0).handMode()).isEqualTo("RIGHT");
+      assertThat(pitched.get(1).handMode()).isEqualTo("LEFT");
       // A metronome during a stage that waits for you is a contradiction.
-      assertThat(stages.get(0).useMetronome()).isFalse();
+      assertThat(pitched.get(0).useMetronome()).isFalse();
     }
 
     @Test
@@ -69,7 +110,9 @@ class StageLadderBuilderTest {
     void noteNamesAreShownWhileLearning() {
       var stages = ladder(SkillLevel.BEGINNER_0, drill());
 
-      assertThat(stages.get(0).showNoteNames()).isTrue();
+      // Of the pitched stages: the rhythm stage names nothing, because in it there is
+      // no such thing as a wrong note to label.
+      assertThat(pitchedStages(stages).get(0).showNoteNames()).isTrue();
       // Removing the labels for the final run is the point: they should not need them.
       assertThat(stages.get(stages.size() - 1).showNoteNames()).isFalse();
     }
@@ -114,6 +157,9 @@ class StageLadderBuilderTest {
       var first = builder.build(units.get(0), SkillLevel.BEGINNER_0, 120.0, 50, true, true);
 
       assertThat(first.get(0).mode()).isEqualTo(StageMode.RHYTHM);
+      // And it asks for the same bars as the pitch stages that follow it, because it is
+      // one of that unit's stages rather than a unit of its own.
+      assertThat(units.get(0).measureCount()).isEqualTo(1);
     }
   }
 

@@ -41,29 +41,32 @@ public class StageLadderBuilder {
     int startTempo = Math.max(MIN_PLAYABLE_BPM, requestedStartTempo);
 
     return switch (unit.kind()) {
-      case RHYTHM_WARMUP -> rhythmLadder(unit, targetTempo);
       case ASSEMBLY -> assemblyLadder(unit, targetTempo, level);
       case DRILL -> drillLadder(unit, level, targetTempo, startTempo, bothHands, handsSeparateFirst);
     };
   }
 
   /**
-   * Stage 0 — the pulse, with no pitch at all.
+   * Stage 0 of a novice's drill — the pulse, with no pitch at all.
    *
    * <p>Any key counts. The learner is training one skill (when to play) instead of two
    * (when, and which). Slow, because the point is to feel the beat land.
+   *
+   * <p>Scoped to the drill's own bars, and that is the whole point of it living here. It
+   * used to be a practice unit of its own spanning the entire score, which meant a
+   * beginner's plan opened on one exercise covering all 96 bars — 945 notes to tap in an
+   * unbroken run, before they had played a single bar of it. Nobody finishes that, and a
+   * first exercise nobody finishes is where the plan ends.
    */
-  private List<RoadmapStage> rhythmLadder(PracticeUnit unit, double targetTempo) {
-    List<RoadmapStage> stages = new ArrayList<>();
-    stages.add(new RoadmapStage(
-        0, "BOTH", rung(targetTempo, 0.50), StageMode.RHYTHM,
+  private RoadmapStage rhythmStage(int ordinal, PracticeUnit unit, double targetTempo) {
+    return new RoadmapStage(
+        ordinal, "BOTH", rung(targetTempo, 0.50), StageMode.RHYTHM,
         true, false, false,
         "Tap the rhythm — any key",
         // Pitch accuracy is meaningless here, so the bar is timing alone. Generous:
-        // this is the learner's first contact with the piece.
+        // this is the learner's first contact with these bars.
         new MasteryCriterion(0.0, 250, 1, 99),
-        estimateMinutes(unit.measureCount(), 1)));
-    return stages;
+        estimateMinutes(unit.measureCount(), 1));
   }
 
   /**
@@ -105,6 +108,13 @@ public class StageLadderBuilder {
     int ordinal = 0;
     int measures = unit.measureCount();
     boolean labels = level.needsNoteNames();
+
+    // Rhythm before pitch, on these bars. A complete novice meets each new drill by
+    // tapping its pulse first; everyone else can already hold a rhythm and would only be
+    // delayed by it.
+    if (level == SkillLevel.BEGINNER_0) {
+      stages.add(rhythmStage(ordinal++, unit, targetTempo));
+    }
 
     // Hands separate, with the transport waiting. ADVANCED skips it: separating the
     // hands is a way to reduce load for someone who is overloaded, and they are not.
