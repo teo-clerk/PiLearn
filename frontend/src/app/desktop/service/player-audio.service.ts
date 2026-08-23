@@ -531,9 +531,38 @@ export class PlayerAudioService implements OnDestroy {
 
   /**
    * Obtient le temps actuel du transport
+   *
+   * <p>Note that this runs {@link lookAheadSeconds} AHEAD of the sound: Tone reads the
+   * transport position at `context.currentTime + lookAhead` so that it has time to
+   * schedule. Anything comparing this against what the learner just heard has to take
+   * that back off first.
    */
   getCurrentTime(): number {
     return Tone.getTransport().seconds;
+  }
+
+  /**
+   * How far the transport clock runs ahead of the sound, in seconds.
+   *
+   * Tone schedules a lookahead — 0.1 s by default — so that a callback has time to place
+   * a Web Audio event before it is due. Two consequences follow, and both were being
+   * ignored:
+   *
+   *   - a transport callback fires a lookahead BEFORE its own `time`, so anything it does
+   *     immediately (a soundfont note-on, moving the cursor) happens early;
+   *   - `getCurrentTime()` is a lookahead AHEAD of the audio actually playing.
+   *
+   * Events given an explicit `time` — the metronome click, `Tone.Draw` — are unaffected,
+   * which is why the click stayed in place while everything measured against it drifted.
+   */
+  lookAheadSeconds(): number {
+    try {
+      return Tone.getContext().lookAhead;
+    } catch {
+      // Before any context exists there is nothing to compensate for, and guessing a
+      // value here would shift every timestamp by a tenth of a second for no reason.
+      return 0;
+    }
   }
 
   /**

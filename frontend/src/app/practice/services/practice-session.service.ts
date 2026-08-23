@@ -34,8 +34,35 @@ export type CountInBars = 0 | 1 | 2;
 /** How a played note related to what was expected. */
 export type NoteVerdict = 'CORRECT' | 'EARLY' | 'LATE' | 'WRONG' | 'MISSED';
 
-/** Timing windows, carried over from the legacy `player-assess.service.ts`. */
+/**
+ * How the learner is playing. Drives the timing tolerance, and nothing else.
+ *
+ * Mirrors the practice surface's input selector rather than being derived from it, so a
+ * test can set it without a component.
+ */
+export type InputProfile = 'MIDI' | 'QWERTY' | 'TOUCH';
+
+/**
+ * Timing window for hardware MIDI, carried over from `player-assess.service.ts`.
+ *
+ * A key on an instrument closes a contact and reports it. What lands here is close to
+ * what the learner played.
+ */
 export const PERFECT_WINDOW_MS = 200;
+
+/**
+ * Timing window for a computer keyboard or a touchscreen.
+ *
+ * Everything between the learner's finger and this number is slower on those: the OS
+ * key-repeat filter, the browser event loop, a laptop's scan matrix, a touch digitiser
+ * sampling at screen rate. None of it is the learner's playing, and all of it was being
+ * scored as if it were — live testing on QWERTY produced a 50-point EARLY or LATE on
+ * almost every press, which made a 100-point run unreachable without an instrument.
+ *
+ * The extra 120 ms is tolerance, not blindness: past it the verdict is still EARLY or
+ * LATE, and {@link GOOD_WINDOW_MS} is unchanged.
+ */
+export const RELAXED_PERFECT_WINDOW_MS = 320;
 
 /**
  * Most consecutive rest steps to walk past in one go.
@@ -116,6 +143,18 @@ export class PracticeSessionService {
   private readonly stageIndexState = signal(0);
   private readonly isPlayingState = signal(false);
   private readonly tempoOverrideState = signal<number | null>(null);
+  private readonly inputProfileState = signal<InputProfile>('TOUCH');
+
+  /**
+   * Which hand the learner has chosen to tap, on a rhythm stage only.
+   *
+   * A rhythm stage is generated as BOTH because a pulse has no hands — but the left
+   * hand's rhythm and the right hand's rhythm are different rhythms, and isolating one is
+   * a reasonable thing to want. Reset on every stage change: on a pitched stage the hand
+   * is a property of the exercise and its mastery criterion, and inheriting a choice into
+   * one would score a hands-together drill against a single hand.
+   */
+  private readonly rhythmHandState = signal<HandMode>('BOTH');
 
   // ── Live attempt ───────────────────────────────────────────────────────────
   private readonly playedState = signal<readonly PlayedNote[]>([]);
@@ -166,8 +205,28 @@ export class PracticeSessionService {
     () => this.currentStage()?.chunk ?? null,
   );
 
-  readonly handMode = computed<HandMode>(
-    () => this.currentStage()?.stage.handMode ?? 'BOTH',
+  readonly handMode = computed<HandMode>(() => {
+    const stage = this.currentStage()?.stage;
+    if (!stage) return 'BOTH';
+    return stage.mode === 'RHYTHM' ? this.rhythmHandState() : stage.handMode;
+  });
+
+  /** True while the hand buttons choose what to tap rather than which stage to open. */
+  readonly rhythmHandSelectable = computed(
+    () => this.currentStage()?.stage.mode === 'RHYTHM',
+  );
+
+  readonly inputProfile = this.inputProfileState.asReadonly();
+
+  /**
+   * The window inside which a note counts as on time, for the input in use.
+   *
+   * Read here rather than at each call site so the two modes that score timing — FLOW and
+   * RHYTHM — cannot drift apart, which is how one of them ended up forgiving on a
+   * touchscreen and the other not.
+   */
+  readonly perfectWindowMs = computed(() =>
+    this.inputProfileState() === 'MIDI' ? PERFECT_WINDOW_MS : RELAXED_PERFECT_WINDOW_MS,
   );
 
   readonly practiceMode = computed<PracticeMode>(
@@ -285,6 +344,23 @@ export class PracticeSessionService {
     this.loopState.set(enabled);
   }
 
+  /** Tell the scorer what the learner is playing on. */
+  setInputProfile(profile: InputProfile): void {
+    this.inputProfileState.set(profile);
+  }
+
+  /**
+   * Tap one hand's rhythm instead of both.
+   *
+   * Ignored off a rhythm stage: elsewhere the hand comes from the stage, and silently
+   * overriding it would put the learner in an exercise whose criterion assumes the other
+   * one. The control bar moves between stages for that case instead.
+   */
+  setRhythmHand(mode: HandMode): void {
+    if (!this.rhythmHandSelectable()) return;
+    this.rhythmHandState.set(mode);
+  }
+
   /** Set tempo as a percentage of the printed tempo. */
   setTempoPercent(percent: number): void {
     const roadmap = this.roadmapState();
@@ -379,6 +455,7 @@ export class PracticeSessionService {
 
     this.stageIndexState.set(index);
     this.waitChunkCompleteState.set(false);
+    this.rhythmHandState.set('BOTH');
     this.tempoOverrideState.set(null);
     this.consecutivePassesState.set(0);
     this.attemptCountState.set(0);
@@ -475,7 +552,7 @@ export class PracticeSessionService {
     if (this.practiceMode() === 'RHYTHM') {
       deviation = expectedAtMs === null ? 0 : atMs - expectedAtMs;
       const magnitude = Math.abs(deviation);
-      verdict = magnitude <= PERFECT_WINDOW_MS
+      verdict = magnitude <= this.perfectWindowMs()
         ? 'CORRECT'
         : magnitude <= GOOD_WINDOW_MS
           ? (deviation < 0 ? 'EARLY' : 'LATE')
@@ -498,7 +575,7 @@ export class PracticeSessionService {
       if (this.scoresTiming(expectedAtMs)) {
         deviation = atMs - (expectedAtMs as number);
         const magnitude = Math.abs(deviation);
-        if (magnitude <= PERFECT_WINDOW_MS) verdict = 'CORRECT';
+        if (magnitude <= this.perfectWindowMs()) verdict = 'CORRECT';
         else verdict = deviation < 0 ? 'EARLY' : 'LATE';
       } else {
         // Wait-for-Me has no clock to be early or late against — that is the whole
@@ -510,7 +587,7 @@ export class PracticeSessionService {
       // cursor is parked until the learner plays THIS note, so a note from two steps
       // ahead is not early, it is the wrong note.
       verdict = 'EARLY';
-      deviation = -PERFECT_WINDOW_MS;
+      deviation = -this.perfectWindowMs();
     } else if (this.isRolledChordNote(midi)) {
       // The next step's note, reached while finishing this one. A melody note over a
       // held chord is usually its own alignment step a few ticks later, so playing the

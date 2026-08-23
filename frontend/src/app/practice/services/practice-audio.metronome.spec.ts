@@ -36,9 +36,11 @@ describe('PracticeAudioService metronome volume', () => {
       'scheduleRepeat', 'scheduleDraw', 'scheduleEnd', 'startCountIn', 'start', 'stop',
       'clearSchedule', 'stopAllGuideNotes', 'playMetronomeClick', 'playMetronomeClickAt',
       'setGuideInstrument', 'setGuideVolume', 'setMetronomeVolume', 'getCurrentTime',
-      'playGuideNote', 'stopGuideNote',
+      'playGuideNote', 'stopGuideNote', 'lookAheadSeconds',
     ]);
     player.initSoundFont.and.resolveTo(undefined as never);
+    // The transport clock runs ahead of the sound; the service subtracts this.
+    player.lookAheadSeconds.and.returnValue(0);
     player.isAudioBlocked.and.returnValue(false);
     player.onAudioStateChange.and.returnValue(() => undefined);
     player.start.and.resolveTo(undefined as never);

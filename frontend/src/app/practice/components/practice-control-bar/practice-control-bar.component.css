@@ -220,6 +220,16 @@
   color: var(--c-acc2);
 }
 
+/*
+ * Listen sits beside Play and has to read as a sibling of it, not as one more toggle in
+ * the row of eight. Weight, not colour: a second filled button next to Play would compete
+ * with it for the eye, and the primary action of the screen is still playing.
+ */
+.ctl--listen {
+  font-weight: 600;
+  color: var(--c-fg);
+}
+
 .play-btn {
   display: inline-flex;
   align-items: center;

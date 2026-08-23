@@ -54,6 +54,8 @@ export class PracticeControlBarComponent {
   // ── Actions the host owns ──────────────────────────────────────────────────
   readonly play = output<void>();
   readonly stopPlaying = output<void>();
+  readonly listen = output<void>();
+  readonly stopListening = output<void>();
   readonly restart = output<void>();
   readonly help = output<void>();
   readonly leave = output<void>();
@@ -70,6 +72,14 @@ export class PracticeControlBarComponent {
   readonly tempoPercent = this.session.tempoPercent;
   readonly targetTempoBpm = this.session.targetTempoBpm;
   readonly handMode = this.session.handMode;
+  readonly practiceMode = this.session.practiceMode;
+
+  /**
+   * True on a rhythm stage, where the hand buttons pick what to tap rather than which
+   * stage to open. All three are offered there whatever else the chunk contains — the
+   * rhythm of one hand is a real exercise, and it does not need a stage of its own.
+   */
+  readonly rhythmHandSelectable = this.session.rhythmHandSelectable;
 
   readonly chunkIndex = this.session.chunkIndex;
   readonly hasPreviousChunk = this.session.hasPreviousChunk;
@@ -78,6 +88,7 @@ export class PracticeControlBarComponent {
   readonly stagesInChunk = this.session.stagesInChunk;
 
   readonly guideTrackEnabled = this.audio.guideTrackEnabled;
+  readonly isListening = this.audio.isListening;
   readonly guideVolumePercent = computed(() => Math.round(this.audio.guideVolume() * 100));
   readonly metronomeVolumePercent = computed(
     () => Math.round(this.audio.metronomeVolume() * 100),
@@ -188,6 +199,14 @@ export class PracticeControlBarComponent {
    * criterion the attempt is scored against.
    */
   selectHandMode(mode: HandMode): void {
+    // On a rhythm stage the choice is what to tap, not where to go. Jumping to the
+    // chunk's hands-separate stage — which is what used to happen — took the learner out
+    // of rhythm practice entirely, which is why the selector read as locked to "Both".
+    if (this.rhythmHandSelectable()) {
+      this.session.setRhythmHand(mode);
+      return;
+    }
+
     const chunk = this.session.currentChunk();
     if (!chunk) return;
 
@@ -199,8 +218,17 @@ export class PracticeControlBarComponent {
   }
 
   isHandModeAvailable(mode: HandMode): boolean {
+    if (this.rhythmHandSelectable()) return true;
+
     const chunk = this.session.currentChunk();
     if (!chunk) return false;
     return chunk.stages.some((stage) => stage.handMode === mode);
+  }
+
+  /** What the hand buttons will do, said plainly, because it differs by stage. */
+  handTitle(mode: HandMode): string {
+    return this.rhythmHandSelectable()
+      ? `Tap the ${this.handLabel(mode).toLowerCase()} hand's rhythm`
+      : `${this.handLabel(mode)} hand`;
   }
 }

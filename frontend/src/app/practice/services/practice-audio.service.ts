@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import * as Tone from 'tone';
 import { PlayerAudioService } from '../../desktop/service/player-audio.service';
-import type { Hand } from '../../core/score/score-document.model';
+import type { Hand, TimelineStep } from '../../core/score/score-document.model';
 import { ScoreDocumentService } from '../../core/score/score-document.service';
 import { AlignmentCursorService } from './alignment-cursor.service';
 import { PracticeSessionService } from './practice-session.service';
@@ -63,6 +63,15 @@ export class PracticeAudioService {
   private readonly isCountingInState = signal(false);
 
   /**
+   * Whether the engine is demonstrating the chunk rather than accompanying an attempt.
+   *
+   * Kept here rather than on the session because it is a property of the transport, not
+   * of the learner's progress: nothing is scored, no attempt is open, and every input
+   * path already declines to record while `PracticeSessionService.isPlaying` is false.
+   */
+  private readonly isListeningState = signal(false);
+
+  /**
    * Whether the browser is still refusing to make sound.
    *
    * Polled rather than derived, because an AudioContext's state changes outside Angular
@@ -80,6 +89,7 @@ export class PracticeAudioService {
   readonly isReady = this.isReadyState.asReadonly();
   readonly isCountingIn = this.isCountingInState.asReadonly();
   readonly audioBlocked = this.audioBlockedState.asReadonly();
+  readonly isListening = this.isListeningState.asReadonly();
 
   /** Monotonic beat counter for the header pulse. */
   readonly beatPulse = computed(() => this.beatState()?.index ?? 0);
@@ -92,7 +102,23 @@ export class PracticeAudioService {
    * deviation to a beat boundary and make sub-beat drift unmeasurable.
    */
   currentSeconds(): number {
-    return this.audio.getCurrentTime();
+    // Minus the lookahead, because the transport clock is not what the learner is
+    // hearing. Tone reads its position at `context.currentTime + lookAhead` so it has
+    // time to schedule ahead of the hardware, which is a tenth of a second by default —
+    // so every press was stamped a tenth of a second after the sound it answered, and
+    // arrived here as LATE. The metronome click is unaffected (it is scheduled at its
+    // own exact audio time), which is why the two disagreed.
+    return Math.max(0, this.audio.getCurrentTime() - this.lookAheadSec());
+  }
+
+  /**
+   * How far the transport runs ahead of the sound.
+   *
+   * Read fresh rather than cached: the context can be replaced (the Firefox listener
+   * shim rebuilds it) and a stale value would silently skew every timestamp.
+   */
+  private lookAheadSec(): number {
+    return this.audio.lookAheadSeconds();
   }
 
   private beatCounter = 0;
@@ -180,11 +206,32 @@ export class PracticeAudioService {
    */
   expectedOnsetSeconds(): number | null {
     if (!this.transportScheduled) return null;
+    // A demonstration is not an attempt. Handing out an onset here would let the input
+    // services stamp deviations onto keys pressed while the learner listens.
+    if (this.isListeningState()) return null;
 
-    const step = this.cursor.currentStep();
+    const step = this.dueStep();
     if (!step) return null;
 
     return this.countInOffsetSec + (step.start_sec - this.chunkStartSec) * this.tempoScale();
+  }
+
+  /**
+   * The step the learner is actually due at.
+   *
+   * Usually the cursor's own step. In a stage that asks for one hand it is the next step
+   * that hand appears in: steps are grouped by onset, so the cursor spends much of a
+   * hands-separate drill parked on the other stave's notes, and timing the learner
+   * against those marked them late for a note they had not been asked for. That is
+   * exactly what a one-hand rhythm tap does for its whole length.
+   */
+  private dueStep(): TimelineStep | null {
+    const current = this.cursor.currentStep();
+    const mode = this.session.handMode();
+    if (mode === 'BOTH' || !current) return current;
+
+    const hand: Hand = mode === 'RIGHT' ? 'RIGHT' : 'LEFT';
+    return this.cursor.stepAheadForHand(hand) ?? current;
   }
 
   /** Re-read the context state. Cheap, and the only way to notice an external change. */
@@ -227,7 +274,6 @@ export class PracticeAudioService {
 
     const bpm = this.session.targetTempoBpm();
     Tone.getTransport().bpm.value = bpm;
-    const isRhythmStage = this.session.practiceMode() === 'RHYTHM';
 
     const startStep = this.cursor.stepIndexForMeasure(chunk.startMeasure);
     const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
@@ -253,17 +299,22 @@ export class PracticeAudioService {
     // Drive the cursor from the transport. Scheduling each step individually (rather
     // than polling) keeps the cursor locked to the audio clock, which is what the
     // learner actually hears.
-    for (const step of steps) {
-      const at = countInSec + (step.start_sec - chunkStartSec) * scale;
-      this.audio.schedule(() => this.cursor.syncToTick(step.start_tick), at);
-    }
+    this.scheduleCursor(steps, chunkStartSec, countInSec, scale);
 
-    if (!isRhythmStage) {
-      this.scheduleGuideTrack(chunk, chunkStartSec, countInSec, scale);
-    }
+    // No rhythm-stage exception any more. `guideHands()` is empty whenever the learner
+    // is playing both hands, which is every rhythm stage as generated — but a learner
+    // who has chosen to tap ONE hand's rhythm now hears the other, which is the whole
+    // reason to isolate a hand in the first place. Pitch is not scored here, so there is
+    // nothing to give away.
+    this.scheduleGuideTrack(chunk, chunkStartSec, countInSec, scale, this.guideHands());
     this.audio.setMetronomeVolume(this.metronomeVolumeState());
     this.startMetronome(bpm, countInSec);
-    this.audio.scheduleEnd(countInSec + chunkEndSec, () => this.handleChunkEnd());
+    // Also offset: `scheduleEnd` silences the synth, and firing a lookahead early clips
+    // the last note of every pass.
+    this.audio.scheduleEnd(
+      countInSec + chunkEndSec + this.lookAheadSec(),
+      () => this.handleChunkEnd(),
+    );
 
     // Through the session, so the wait gate follows the cursor. A loop pass re-enters
     // here without going through `startAttempt`, so this is a real rewind, not a
@@ -344,21 +395,17 @@ export class PracticeAudioService {
    * unless the guide track is explicitly enabled — playing the whole piece back over
    * a performance attempt would make the learner's own errors inaudible.
    */
-  private guideHand(): Hand | null {
+  private guideHands(): readonly Hand[] {
     const mode = this.session.handMode();
+    const opposing: readonly Hand[] =
+      mode === 'RIGHT' ? ['LEFT'] : mode === 'LEFT' ? ['RIGHT'] : [];
 
     // A stage built around accompaniment turns the guide on regardless of the learner's
     // toggle: "Right hand with accompaniment" with the accompaniment silenced is not a
     // quieter version of the exercise, it is a different one.
-    if (this.session.currentStage()?.stage.guideOpposingHand) {
-      if (mode === 'RIGHT') return 'LEFT';
-      if (mode === 'LEFT') return 'RIGHT';
-    }
+    if (this.session.currentStage()?.stage.guideOpposingHand) return opposing;
 
-    if (!this.guideTrackState()) return null;
-    if (mode === 'RIGHT') return 'LEFT';
-    if (mode === 'LEFT') return 'RIGHT';
-    return null;
+    return this.guideTrackState() ? opposing : [];
   }
 
   pause(): void {
@@ -460,9 +507,9 @@ export class PracticeAudioService {
     chunkStartSec: number,
     countInSec: number,
     scale: number,
+    hands: readonly Hand[],
   ): void {
-    const hand = this.guideHand();
-    if (hand === null) return;
+    if (hands.length === 0) return;
 
     this.audio.setGuideInstrument(0);
     this.audio.setGuideVolume(this.guideVolumeState());
@@ -475,7 +522,7 @@ export class PracticeAudioService {
 
       for (const voice of measure.voices) {
         for (const note of voice.notes) {
-          if (note.hand !== hand) continue;
+          if (!hands.includes(note.hand)) continue;
 
           const onAt = countInSec + (note.start_sec - chunkStartSec) * scale;
           const offAt = onAt + note.duration_sec * scale;
@@ -485,8 +532,12 @@ export class PracticeAudioService {
           // they read as ornaments rather than sustained notes.
           const velocity = note.is_grace ? 48 : 64;
 
-          this.audio.schedule(() => this.audio.playGuideNote(note.midi, velocity), onAt);
-          this.audio.schedule(() => this.audio.stopGuideNote(note.midi), offAt);
+          // Audible, not scheduled: SpessaSynth sounds a note the moment it is told to,
+          // and a transport callback runs a lookahead before its own time — so the guide
+          // track was arriving a tenth of a second ahead of the metronome it was
+          // supposed to be in time with.
+          this.scheduleAudible(() => this.audio.playGuideNote(note.midi, velocity), onAt);
+          this.scheduleAudible(() => this.audio.stopGuideNote(note.midi), offAt);
           scheduled += 1;
         }
       }
@@ -544,6 +595,106 @@ export class PracticeAudioService {
     );
   }
 
+  /**
+   * Schedule work whose effect is immediate, so that it lands with the sound.
+   *
+   * A Tone transport callback fires a lookahead BEFORE the `time` it was scheduled for,
+   * on the assumption that it will use that `time` to schedule a Web Audio event. Two
+   * things here do not: moving the cursor, and telling SpessaSynth to sound a note. Both
+   * therefore happened a tenth of a second early — the cursor had usually left the
+   * current step before that step was audible, so a note played on the beat was measured
+   * against the NEXT step's onset and came back EARLY.
+   */
+  private scheduleAudible(callback: () => void, at: number): void {
+    this.audio.schedule(callback, at + this.lookAheadSec());
+  }
+
+  /** Walk the cursor through a chunk's steps in time with the sound. */
+  private scheduleCursor(
+    steps: readonly TimelineStep[],
+    chunkStartSec: number,
+    countInSec: number,
+    scale: number,
+  ): void {
+    for (const step of steps) {
+      const at = countInSec + (step.start_sec - chunkStartSec) * scale;
+      this.scheduleAudible(() => this.cursor.syncToTick(step.start_tick), at);
+    }
+  }
+
+  /**
+   * Play the chunk through as a demonstration — both hands, no grading.
+   *
+   * The learner asked to hear the exercise before attempting it, which was previously
+   * only possible by playing it, which requires already being able to play it. Nothing is
+   * scored: no attempt is opened, {@link expectedOnsetSeconds} returns null throughout, and
+   * every input path already declines to record while the session is not playing. Keys
+   * still sound, so a learner can follow along on the keyboard.
+   *
+   * Runs a transport even on a Wait-for-Me stage, which by design has none. That is where
+   * this is most wanted: those are the stages a beginner meets first, and they are silent
+   * until the learner works out the notes for themselves.
+   */
+  async startListening(onEnd: () => void): Promise<void> {
+    const chunk = this.session.currentChunk();
+    if (!chunk) return;
+
+    const token = ++this.startToken;
+    await this.prepare();
+    if (token !== this.startToken) return;
+
+    this.stopInternal();
+    this.onChunkEnd = onEnd;
+
+    const bpm = this.session.targetTempoBpm();
+    Tone.getTransport().bpm.value = bpm;
+
+    const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
+    if (steps.length === 0) return;
+
+    const scale = this.tempoScale();
+    const chunkStartSec = steps[0].start_sec;
+    const lastStep = steps[steps.length - 1];
+    const chunkEndSec =
+      (lastStep.start_sec - chunkStartSec + this.stepDurationSec(lastStep)) * scale;
+
+    this.chunkStartSec = chunkStartSec;
+    this.countInOffsetSec = 0;
+    this.transportScheduled = true;
+    this.isListeningState.set(true);
+
+    this.scheduleCursor(steps, chunkStartSec, 0, scale);
+    // BOTH hands regardless of the stage: the point is to hear the music, and a
+    // demonstration of half of it is not one.
+    this.scheduleGuideTrack(chunk, chunkStartSec, 0, scale, ['LEFT', 'RIGHT']);
+
+    this.audio.setMetronomeVolume(this.metronomeVolumeState());
+    this.startMetronome(bpm, 0);
+    this.audio.scheduleEnd(
+      chunkEndSec + this.lookAheadSec(),
+      () => this.handleListenEnd(),
+    );
+
+    this.session.rewindToChunkStart();
+    await this.audio.start();
+
+    if (token !== this.startToken) this.stop();
+  }
+
+  /**
+   * The demonstration finished.
+   *
+   * Deliberately does not loop, whatever the loop toggle says. Loop is a drill setting —
+   * it exists so a learner can keep playing a bar without pressing Play again — and a
+   * demonstration that restarts forever has to be stopped by hand before they can start.
+   */
+  private handleListenEnd(): void {
+    const callback = this.onChunkEnd;
+    this.stopInternal();
+    this.audio.stop();
+    callback?.();
+  }
+
   private handleChunkEnd(): void {
     const callback = this.onChunkEnd;
     this.stopInternal();
@@ -564,6 +715,7 @@ export class PracticeAudioService {
     // scheduled after it. Without this flush a held chord rings through the restart
     // and stacks on every pass until the synth runs out of voices.
     this.audio.stopAllGuideNotes();
+    this.isListeningState.set(false);
     // Nothing is scheduled any more, so there is no onset to be measured against.
     this.transportScheduled = false;
     this.beatCounter = 0;

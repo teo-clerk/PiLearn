@@ -57,7 +57,7 @@
     <button
       type="button"
       class="nav-btn"
-      [disabled]="!hasPreviousChunk() || isPlaying()"
+      [disabled]="!hasPreviousChunk() || isPlaying() || isListening()"
       (click)="previousChunk()"
       title="Previous exercise"
     >‹ Prev</button>
@@ -73,7 +73,7 @@
     <button
       type="button"
       class="nav-btn"
-      [disabled]="!hasNextChunk() || isPlaying()"
+      [disabled]="!hasNextChunk() || isPlaying() || isListening()"
       (click)="nextChunk()"
       title="Next exercise"
     >Next ›</button>
@@ -93,12 +93,39 @@
   <!-- ── Row 3: transport ────────────────────────────────────────────────── -->
   <div class="bar__row bar__row--transport">
     @if (!isPlaying()) {
+      <!-- Live during a demonstration on purpose: pressing Play there stops the
+           demonstration and starts the attempt, which is what the press means. A button
+           that looks like this one and does nothing is worse than either. -->
       <button type="button" class="play-btn" (click)="play.emit()" title="Play (Space)">
         <span aria-hidden="true">▶</span> Play
       </button>
     } @else {
       <button type="button" class="play-btn play-btn--stop" (click)="stopPlaying.emit()" title="Stop (Space)">
         <span aria-hidden="true">■</span> {{ isCountingIn() ? 'Counting in…' : 'Stop' }}
+      </button>
+    }
+
+    <!-- Hear the exercise before attempting it. Beside Play rather than behind a menu:
+         a beginner meeting a bar they cannot read needs to know what it sounds like
+         first, and every other route to that required already being able to play it. -->
+    @if (!isListening()) {
+      <button
+        type="button"
+        class="ctl ctl--listen"
+        [disabled]="isPlaying()"
+        (click)="listen.emit()"
+        title="Play this exercise through — both hands, nothing scored"
+      >
+        <span aria-hidden="true">♫</span> Listen
+      </button>
+    } @else {
+      <button
+        type="button"
+        class="ctl ctl--listen ctl--on"
+        (click)="stopListening.emit()"
+        title="Stop the demonstration"
+      >
+        <span aria-hidden="true">■</span> Listening…
       </button>
     }
 
@@ -182,14 +209,21 @@
 
     <span class="bar__divider" aria-hidden="true"></span>
 
-    <div class="segmented" role="group" aria-label="Hands">
+    <!-- On a rhythm stage these choose which hand's pulse to tap and stay on the stage;
+         everywhere else the hand belongs to the stage, so they move between stages. -->
+    <div
+      class="segmented"
+      role="group"
+      [attr.aria-label]="rhythmHandSelectable() ? 'Hand to tap' : 'Hands'"
+    >
       @for (mode of handModes; track mode) {
         <button
           type="button"
           class="segmented__option"
           [class.segmented__option--active]="handMode() === mode"
           [attr.aria-pressed]="handMode() === mode"
-          [disabled]="isPlaying() || !isHandModeAvailable(mode)"
+          [disabled]="isPlaying() || isListening() || !isHandModeAvailable(mode)"
+          [title]="handTitle(mode)"
           (click)="selectHandMode(mode)"
         >{{ handLabel(mode) }}</button>
       }

@@ -61,14 +61,92 @@ class ChunkPlannerTest {
    * zero of each drill, over that drill's own one or two bars.
    */
   @Test
-  @DisplayName("no unit spans the whole piece before the drills")
+  @DisplayName("nothing spans the whole piece until every drill is done")
   void nothingWholePieceLeadsTheBeginnerPlan() {
     var units = planner.plan(twoPhrases(), 8, SkillLevel.BEGINNER_0);
 
-    var beforeAssembly = units.subList(0, units.size() - 1);
+    int firstAssembly = -1;
+    for (int i = 0; i < units.size(); i++) {
+      if (units.get(i).kind() == PracticeUnit.Kind.ASSEMBLY) {
+        firstAssembly = i;
+        break;
+      }
+    }
 
-    assertThat(beforeAssembly)
+    assertThat(firstAssembly).isPositive();
+    assertThat(units.subList(0, firstAssembly))
         .allSatisfy(unit -> assertThat(unit.measureCount()).isEqualTo(1));
+  }
+
+  // ── Joining the piece up ───────────────────────────────────────────────────
+
+  private List<PracticeUnit> assemblyUnits(List<ScoreDocumentChunk> chunks, int measures) {
+    return planner.plan(chunks, measures, SkillLevel.BEGINNER_0).stream()
+        .filter(u -> u.kind() == PracticeUnit.Kind.ASSEMBLY)
+        .toList();
+  }
+
+  /**
+   * The exercise actually reported. A complete novice practising a twenty-bar piece one
+   * bar at a time was then handed a single "Put it together" covering all twenty — 219
+   * notes, unbroken, straight after exercises of eight. It is the same mistake the
+   * whole-piece rhythm unit was, at the other end of the plan: the step from what they
+   * have done to what is asked is too big to take, and nobody takes it.
+   */
+  @Test
+  @DisplayName("the piece is joined up in growing sections, not in one jump")
+  void assemblyGrowsInsteadOfJumping() {
+    var assembly = assemblyUnits(oneLongPhrase(), 20);
+
+    assertThat(assembly).hasSizeGreaterThan(1);
+    // Every rung starts at bar 1 and reaches further than the last: this is chaining,
+    // not another set of drills.
+    assertThat(assembly).allSatisfy(unit -> assertThat(unit.startMeasure()).isZero());
+    for (int i = 1; i < assembly.size(); i++) {
+      assertThat(assembly.get(i).endMeasure())
+          .isGreaterThan(assembly.get(i - 1).endMeasure());
+    }
+
+    // The first rung has to be reachable from a one-bar drill.
+    assertThat(assembly.get(0).measureCount()).isLessThanOrEqualTo(4);
+  }
+
+  /** Playing the piece end to end is still the goal, and still the last thing asked. */
+  @Test
+  @DisplayName("the last rung is the whole piece")
+  void assemblyEndsOnTheWholePiece() {
+    var units = planner.plan(oneLongPhrase(), 20, SkillLevel.BEGINNER_0);
+    var last = units.get(units.size() - 1);
+
+    assertThat(last.kind()).isEqualTo(PracticeUnit.Kind.ASSEMBLY);
+    assertThat(last.startMeasure()).isZero();
+    assertThat(last.endMeasure()).isEqualTo(19);
+  }
+
+  /**
+   * A long piece widens the step rather than adding rungs. Twenty-four assembly units on
+   * a 96-bar score would be a second roadmap bolted onto the end of the first.
+   */
+  @Test
+  @DisplayName("a long piece gets no more assembly rungs than a short one")
+  void assemblyRungCountIsBounded() {
+    var wholePiece = List.of(new ScoreDocumentChunk(
+        "c0", 0, 0, 95, 96, 5.0, "PHRASE", "All", "CADENCE", List.of(), List.of()));
+
+    assertThat(assemblyUnits(wholePiece, 96)).hasSizeLessThanOrEqualTo(5);
+  }
+
+  /** A piece already shorter than one section needs no chain — one run is the whole of it. */
+  @Test
+  @DisplayName("a very short piece is assembled in a single run")
+  void shortPieceNeedsNoChain() {
+    var threeBars = List.of(new ScoreDocumentChunk(
+        "c0", 0, 0, 2, 3, 2.0, "PHRASE", "Short", "CADENCE", List.of(), List.of()));
+
+    var assembly = assemblyUnits(threeBars, 3);
+
+    assertThat(assembly).hasSize(1);
+    assertThat(assembly.get(0).measureCount()).isEqualTo(3);
   }
 
   /**
@@ -110,6 +188,58 @@ class ChunkPlannerTest {
       assertThat(units.get(0).startMeasure()).isZero();
       assertThat(units.get(1).startMeasure()).isEqualTo(4);
     }
+  }
+
+  /** One twenty-bar phrase — the shape the worker emits for a long, unbroken line. */
+  private List<ScoreDocumentChunk> oneLongPhrase() {
+    return List.of(new ScoreDocumentChunk(
+        "c0", 0, 0, 19, 20, 4.0, "PHRASE", "Bars 1-20", "CADENCE", List.of(), List.of()));
+  }
+
+  /**
+   * The bug this exists for. A twenty-bar phrase reached a beginner intact — 219 notes in
+   * one exercise — because the phrase was the unit and nothing overrode it. The cap has to
+   * win over the worker's musical boundary, not defer to it.
+   */
+  @Test
+  @DisplayName("a long phrase is force-split for both beginner levels")
+  void beginnersNeverReceiveALongPhrase() {
+    for (SkillLevel level : new SkillLevel[] {SkillLevel.BEGINNER_0, SkillLevel.BEGINNER_1}) {
+      var drills = planner.plan(oneLongPhrase(), 20, level).stream()
+          .filter(u -> u.kind() == PracticeUnit.Kind.DRILL)
+          .toList();
+
+      assertThat(drills)
+          .describedAs("drills for %s", level)
+          .isNotEmpty()
+          .allSatisfy(unit -> assertThat(unit.measureCount()).isLessThanOrEqualTo(2));
+    }
+  }
+
+  @Test
+  @DisplayName("INTERMEDIATE splits a phrase that runs past eight bars")
+  void intermediateCapsLongPhrases() {
+    var units = planner.plan(oneLongPhrase(), 20, SkillLevel.INTERMEDIATE);
+
+    // 20 bars at a cap of 8: 8 + 8 + 4.
+    assertThat(units).hasSize(3);
+    assertThat(units).allSatisfy(u -> assertThat(u.measureCount()).isLessThanOrEqualTo(8));
+    assertThat(units.get(0).measureCount()).isEqualTo(8);
+    assertThat(units.get(2).measureCount()).isEqualTo(4);
+  }
+
+  /**
+   * The cap is a beginner's aid, not a rule about music. Someone who sight-reads works in
+   * phrases, and cutting a twenty-bar line into thirds for them removes the only structure
+   * they were using.
+   */
+  @Test
+  @DisplayName("ADVANCED keeps even a twenty-bar phrase whole")
+  void advancedKeepsLongPhrasesWhole() {
+    var units = planner.plan(oneLongPhrase(), 20, SkillLevel.ADVANCED);
+
+    assertThat(units).hasSize(1);
+    assertThat(units.get(0).measureCount()).isEqualTo(20);
   }
 
   @Test

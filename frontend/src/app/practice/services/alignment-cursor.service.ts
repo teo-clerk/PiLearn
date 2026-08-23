@@ -257,6 +257,29 @@ export class AlignmentCursorService {
     return false;
   }
 
+  /**
+   * The next step at or after the cursor that asks something of `hand`.
+   *
+   * Steps are grouped by onset tick, so a step often belongs to one stave alone. In a
+   * hands-separate stage the cursor still walks through the other hand's steps, and
+   * timing a left-hand learner against a right-hand-only step marks them late for a note
+   * they were never asked to play yet. This finds the step they are actually due at.
+   *
+   * Bounded: on a long passage where the hand rests there is no meaningful "next", and
+   * scanning to the end of the piece to discover that would run on every keypress.
+   */
+  stepAheadForHand(hand: Hand, lookahead = 16): TimelineStep | null {
+    const alignment = this.index();
+    const position = this.stepIndex();
+    if (!alignment || position < 0) return null;
+
+    const last = Math.min(position + lookahead, alignment.steps.length - 1);
+    for (let i = position; i <= last; i++) {
+      if (alignment.steps[i].hands.includes(hand)) return alignment.steps[i];
+    }
+    return null;
+  }
+
   /** All steps within a measure range — the note set for a practice chunk. */
   stepsInRange(startMeasure: number, endMeasure: number): TimelineStep[] {
     const steps = this.index()?.steps;

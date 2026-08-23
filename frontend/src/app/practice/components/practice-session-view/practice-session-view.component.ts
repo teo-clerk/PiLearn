@@ -230,6 +230,9 @@ export class PracticeSessionViewComponent {
   readonly guideTrackEnabled = this.audio.guideTrackEnabled;
   readonly isCountingIn = this.audio.isCountingIn;
 
+  /** True while the engine is demonstrating the exercise rather than grading one. */
+  readonly isListening = this.audio.isListening;
+
   /**
    * Whether a guide track is meaningful right now.
    *
@@ -421,8 +424,32 @@ export class PracticeSessionViewComponent {
     void this.audio.unlock();
   }
 
+  /**
+   * Play the exercise through, so the learner can hear what they are about to attempt.
+   *
+   * No attempt is opened, so nothing is recorded and nothing is scored: every input path
+   * checks `session.isPlaying()` before it records, and it stays false throughout. The
+   * cursor still moves and the keys still light, which is the point — this is what the
+   * bar looks like when it is played correctly.
+   */
+  listen(): void {
+    if (this.session.isPlaying()) return;
+    this.showSummary.set(false);
+    // A click is a gesture; take it as permission, exactly as Play does.
+    void this.audio.unlock();
+    void this.audio.startListening(() => undefined);
+  }
+
+  stopListening(): void {
+    this.audio.stop();
+    this.session.rewindToChunkStart();
+  }
+
   start(): void {
     this.showSummary.set(false);
+    // A demonstration and an attempt cannot share one transport. Silently stopping the
+    // first is better than refusing the second — Play is what the learner came for.
+    if (this.isListening()) this.audio.stop();
     // Play is a user gesture; take it as permission rather than starting a transport
     // into a suspended context and producing silence.
     void this.audio.unlock();
@@ -508,6 +535,10 @@ export class PracticeSessionViewComponent {
   /** Switch input, wiring the computer keyboard up or down to match. */
   private applyInputSource(source: InputSource): void {
     this.inputSource.set(source);
+    // The scorer needs to know too. A computer keyboard and a touchscreen add latency
+    // between the learner's finger and the timestamp that reaches the session, and
+    // holding them to the hardware window scored that latency as bad playing.
+    this.session.setInputProfile(source);
     if (source === 'QWERTY') {
       this.qwerty.enable();
     } else {
