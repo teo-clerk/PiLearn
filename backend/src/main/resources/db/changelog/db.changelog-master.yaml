@@ -22,6 +22,8 @@ databaseChangeLog:
   - include:
       file: db/changelog/changes/009-remove-unique-constraint-score-mbid-owner-version.yaml
   - include:
+      file: db/changelog/changes/010-add-index-score-fullkey.yaml
+  - include:
       file: db/changelog/changes/011-add-make-fingerings-column.yaml
   - include:
       file: db/changelog/changes/012-create-genre-tree.yaml
