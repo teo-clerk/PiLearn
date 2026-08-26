@@ -232,6 +232,32 @@
 				</configuration>
 			</plugin>
 			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!--
+						The test H2 database is configured with DATABASE_TO_LOWER=TRUE (see
+						src/test/resources/application.properties), so it stores the schema as
+						lowercase "pianoml". Liquibase's H2Database.correctObjectName() uppercases
+						unquoted identifiers to "PIANOML", so every `tableExists`/`columnExists`
+						precondition scoped to schemaName: pianoml silently missed and the changeset
+						was skipped via onFail: MARK_RAN — leaving the test schema missing
+						user_play_count (007) and the genre_tree seed + FK (013, 014).
+
+						preserveSchemaCase keeps the schema name as written so the snapshot lookup
+						resolves. PostgreSQL is unaffected: PostgresDatabase already lowercases
+						unquoted identifiers, which is why production applies these changesets
+						correctly and only H2 drifted.
+
+						Set here rather than in a changeset: the historical changesets are already
+						applied everywhere and editing them would break their checksums.
+					-->
+					<systemPropertyVariables>
+						<liquibase.preserveSchemaCase>true</liquibase.preserveSchemaCase>
+					</systemPropertyVariables>
+				</configuration>
+			</plugin>
+			<plugin>
 				<groupId>org.jacoco</groupId>
 				<artifactId>jacoco-maven-plugin</artifactId>
 				<version>0.8.14</version>
