@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "postgres": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-postgres@0.6.2",
+        "postgresql://${DB_USERNAME:-pilearn}:${DB_PASSWORD}@localhost:${DB_PORT:-55432}/pianoml"
+      ],
+      "env": {}
+    }
+  }
+}
