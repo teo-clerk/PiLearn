@@ -485,15 +485,31 @@ export class PlayerAudioService implements OnDestroy {
   }
 
   /**
+   * Put the transport back at zero, stopped, and touch nothing else.
+   *
+   * Separate from {@link stop} because that also silences every learner note and clears
+   * the metronome timers — right at the end of a run, wrong between two passes of a
+   * loop, where a note held across the boundary would be cut. Not folded into
+   * {@link start} because the desktop player resumes from a pause through `start()`
+   * and has to keep its position.
+   *
+   * `transport.cancel()` alone is not this: it empties the timeline but leaves the clock
+   * running, and everything the practice surface schedules is placed relative to zero.
+   */
+  rewind(): void {
+    const transport = Tone.getTransport();
+    transport.stop();
+    transport.position = 0;
+  }
+
+  /**
    * Arrête et réinitialise le transport
    */
   stop(): void {
     this.stopAllGuideNotes();
     this.stopAllLearnerNotes();
-    const transport = Tone.getTransport();
     const draw = Tone.getDraw();
-    transport.stop();
-    transport.position = 0;
+    this.rewind();
     this.clearSchedule();
 
     // Clear all metronome timeouts

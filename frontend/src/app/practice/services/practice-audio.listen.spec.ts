@@ -68,9 +68,9 @@ describe('PracticeAudioService listening and clock', () => {
     player = jasmine.createSpyObj<PlayerAudioService>('PlayerAudioService', [
       'initSoundFont', 'isAudioBlocked', 'onAudioStateChange', 'schedule',
       'scheduleRepeat', 'scheduleDraw', 'scheduleEnd', 'startCountIn', 'start', 'stop',
-      'clearSchedule', 'stopAllGuideNotes', 'setGuideInstrument', 'setGuideVolume',
-      'setMetronomeVolume', 'getCurrentTime', 'playGuideNote', 'stopGuideNote',
-      'lookAheadSeconds',
+      'rewind', 'clearSchedule', 'stopAllGuideNotes', 'setGuideInstrument',
+      'setGuideVolume', 'setMetronomeVolume', 'getCurrentTime', 'playGuideNote',
+      'stopGuideNote', 'lookAheadSeconds',
     ]);
     player.initSoundFont.and.resolveTo(undefined as never);
     player.isAudioBlocked.and.returnValue(false);

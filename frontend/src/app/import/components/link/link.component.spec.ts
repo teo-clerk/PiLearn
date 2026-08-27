@@ -1,43 +1,43 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
-import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { FormsModule } from '@angular/forms';
+import { provideRouter } from '@angular/router';
 import { LinkComponent } from './link.component';
 import { MusicbrainzService } from '../../../shared/services/musicbrainz.service';
 
 describe('LinkComponent', () => {
   let component: LinkComponent;
   let fixture: ComponentFixture<LinkComponent>;
-  let mockRouter: jasmine.SpyObj<Router>;
-  let mockMusicbrainzService: jasmine.SpyObj<MusicbrainzService>;
 
   beforeEach(async () => {
-    const routerSpy = jasmine.createSpyObj('Router', ['navigate']);
-    const musicbrainzSpy = jasmine.createSpyObj('MusicbrainzService', [
-      'searchWorks', 
+    const musicbrainzSpy = jasmine.createSpyObj<MusicbrainzService>('MusicbrainzService', [
+      'searchWorks',
       'searchWorksByArtistAndTitle',
+      'searchArtistsByName',
       'getSongsOnly',
       'sortByRelevance',
       'getComposers',
       'getLyricists',
       'getRecordings',
-      'getPrimaryLanguage'
+      'getPrimaryLanguage',
     ]);
 
     await TestBed.configureTestingModule({
-      imports: [LinkComponent, FormsModule, HttpClientTestingModule],
+      imports: [LinkComponent, FormsModule],
       providers: [
-        { provide: Router, useValue: routerSpy },
-        { provide: MusicbrainzService, useValue: musicbrainzSpy }
-      ]
-    })
-    .compileComponents();
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        // A real router, not a spy: the template carries a `routerLink`, and the
+        // directive behind it resolves `ActivatedRoute` and subscribes to router events —
+        // neither of which a bare `navigate` spy can offer.
+        provideRouter([]),
+        { provide: MusicbrainzService, useValue: musicbrainzSpy },
+      ],
+    }).compileComponents();
 
     fixture = TestBed.createComponent(LinkComponent);
     component = fixture.componentInstance;
-    mockRouter = TestBed.inject(Router) as jasmine.SpyObj<Router>;
-    mockMusicbrainzService = TestBed.inject(MusicbrainzService) as jasmine.SpyObj<MusicbrainzService>;
-    
     fixture.detectChanges();
   });
 

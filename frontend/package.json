@@ -10,6 +10,7 @@
     "build:prod": "npm run prebuild-common  && ng build --configuration=production --no-prerender",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
+    "test:ci": "CHROME_BIN=\"${CHROME_BIN:-$(command -v chromium || command -v chromium-browser || command -v google-chrome)}\" ng test --watch=false --browsers=ChromeHeadless",
     "generate:api": "openapi-generator-cli generate -i ../openapi/api.yaml -g typescript-angular -o src/app/core/api --additional-properties=ngVersion=17.0.0",
     "prestart": "npm run generate:api",
     "generate:sitemap": "node scripts/generate-sitemap.js",

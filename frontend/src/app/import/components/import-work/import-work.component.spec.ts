@@ -34,11 +34,11 @@ describe('ImportWorkComponent', () => {
     expect(component.mbid).toBe('test-mbid-123');
   });
 
-  it('should display mbid when provided', () => {
-    component.mbid = 'test-mbid-456';
-    fixture.detectChanges();
-    
-    const compiled = fixture.nativeElement;
-    expect(compiled.textContent).toContain('test-mbid-456');
+  // The template has never rendered the mbid — it is an input to the import, not
+  // something the learner is shown. What it does render is the prompt to pick a file.
+  it('should prompt for a file to import', () => {
+    const compiled: HTMLElement = fixture.nativeElement;
+    expect(compiled.querySelector('.page-title')?.textContent).toContain('Import Music Work');
+    expect(compiled.textContent).toContain('Please select a file to import');
   });
 });

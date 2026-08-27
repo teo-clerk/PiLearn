@@ -90,6 +90,15 @@ const MAX_CHORD_CARRY = 8;
  */
 const CHORD_LOOKAHEAD_STEPS = 1;
 
+/**
+ * How far from the due beat a rhythm tap can land and still be a tap AT that beat.
+ *
+ * Beyond this a press is not late for the beat the cursor is on — it is simply not a tap
+ * at it, and is left unrecorded. Load-bearing for the one-tap-per-beat rule below: the
+ * first press at a step claims it, so a learner tapping along with the count-in (whose
+ * presses are all measured against the chunk's first beat, seconds away) must not spend
+ * that beat before the music has started.
+ */
 export const GOOD_WINDOW_MS = 600;
 
 export interface PlayedNote {
@@ -171,6 +180,21 @@ export class PracticeSessionService {
    * and the summary would never appear — the stage would simply stop responding.
    */
   private readonly waitChunkCompleteState = signal(false);
+
+  /**
+   * Hits already scored on this pass through the chunk.
+   *
+   * The due onset for a rhythm tap, `onset:midi` for a pitched note. A step is worth its
+   * points once: the transport does not move the cursor for a press, so without this a
+   * learner holding one key down scored the same step on every repeat — a 170× streak
+   * on the first beat of the piece, and an accuracy above 100% that passed a stage they
+   * had not played. The key still sounds; the callers play it before asking here.
+   *
+   * Deliberately not a signal, for the same reason as `WaitGateService.recentlyPlayed`:
+   * nothing renders from it, and it is written on every keypress. Cleared by
+   * {@link rewindToChunkStart}, which every pass goes through.
+   */
+  private readonly scoredThisPass = new Set<string>();
 
   readonly roadmap = this.roadmapState.asReadonly();
   readonly isPlaying = this.isPlayingState.asReadonly();
@@ -479,6 +503,13 @@ export class PracticeSessionService {
    * first without the second is a way to reproduce that bug.
    */
   rewindToChunkStart(): void {
+    // A rewind owes every step again, whichever way it was reached: Play, a loop pass, a
+    // stage change, or stopping a demonstration. The gate is reset too, not just re-armed:
+    // `arm` credits any note played in the last 150 ms to the step it lands on, so a key
+    // pressed just before Play was satisfying the first step of an attempt not yet begun.
+    this.scoredThisPass.clear();
+    this.waitGate.reset();
+
     const chunk = this.currentChunk();
     if (chunk) this.cursor.jumpToMeasure(chunk.startMeasure);
     this.armWaitGate();
@@ -554,9 +585,14 @@ export class PracticeSessionService {
       const magnitude = Math.abs(deviation);
       verdict = magnitude <= this.perfectWindowMs()
         ? 'CORRECT'
-        : magnitude <= GOOD_WINDOW_MS
-          ? (deviation < 0 ? 'EARLY' : 'LATE')
-          : (deviation < 0 ? 'EARLY' : 'LATE');
+        : deviation < 0 ? 'EARLY' : 'LATE';
+
+      // Not a tap at this beat — see GOOD_WINDOW_MS. The verdict still goes back to the
+      // caller, which has already sounded the key; it is only the record that declines it.
+      if (magnitude > GOOD_WINDOW_MS) return verdict;
+      // One scored tap per beat. A second press on the same beat cannot add points or
+      // extend a streak, however many times the key is pressed.
+      if (expectedAtMs !== null && !this.claimHit(String(expectedAtMs))) return verdict;
 
       this.playedState.update((notes) => [
         ...notes,
@@ -600,24 +636,56 @@ export class PracticeSessionService {
       verdict = 'WRONG';
     }
 
-    this.playedState.update((notes) => [
-      ...notes,
-      {
-        midi,
-        atMs,
-        verdict,
-        deviationMs: deviation,
-        measureIndex: this.cursor.currentMeasure(),
-      },
-    ]);
+    // Scored once per step and pitch. A repeat is not pushed into the record at all: as a
+    // second CORRECT it lifted accuracy above 100%, and as anything else it would count a
+    // press that is not a note of the score against the notes that are. The gate still
+    // hears it below, so a note rolled early into the next step is carried as before.
+    if (!this.isRepeatHit(midi, verdict, expectedAtMs)) {
+      this.playedState.update((notes) => [
+        ...notes,
+        {
+          midi,
+          atMs,
+          verdict,
+          deviationMs: deviation,
+          measureIndex: this.cursor.currentMeasure(),
+        },
+      ]);
 
-    // Raised here rather than in the three input handlers for the same reason
-    // `advanceIfStepSatisfied` is: MIDI, QWERTY and the on-screen keyboard all funnel
-    // through this method, and a copy in each is a copy that can be forgotten.
-    this.feedback.register(midi, verdict, handFiltered);
+      // Raised here rather than in the three input handlers for the same reason
+      // `advanceIfStepSatisfied` is: MIDI, QWERTY and the on-screen keyboard all funnel
+      // through this method, and a copy in each is a copy that can be forgotten.
+      this.feedback.register(midi, verdict, handFiltered);
+    }
 
     this.advanceIfStepSatisfied(midi, atMs);
     return verdict;
+  }
+
+  /**
+   * Has this pitch already been credited to the step it is being scored against?
+   *
+   * Wait-for-Me keeps the record itself: the gate's satisfied set is exactly "what this
+   * step has already been given", rebuilt on every arm. FLOW has no gate, so the due
+   * onset stands in for the step — unique per step, and what the timing was measured
+   * against. With no onset there is no step to key on, and the note scores as before.
+   */
+  private isRepeatHit(
+    midi: number,
+    verdict: NoteVerdict,
+    expectedAtMs: number | null,
+  ): boolean {
+    if (verdict === 'WRONG') return false;
+    if (this.practiceMode() === 'WAIT') return this.waitGate.state().satisfied.includes(midi);
+    if (expectedAtMs === null) return false;
+    return !this.claimHit(`${expectedAtMs}:${midi}`);
+  }
+
+  /** Mark a hit as scored. False when it already was. */
+  private claimHit(key: string): boolean {
+    if (this.scoredThisPass.has(key)) return false;
+    this.scoredThisPass.add(key);
+    return true;
   }
 
   /**
@@ -669,15 +737,11 @@ export class PracticeSessionService {
    * that got forgotten.
    */
   private advanceIfStepSatisfied(midi: number, atMs: number): void {
-    const mode = this.practiceMode();
-    if (mode === 'FLOW') return;
-
-    // RHYTHM ignores pitch entirely; WAIT needs the actual notes.
-    const satisfied = mode === 'RHYTHM'
-      ? this.waitGate.registerAnyKey()
-      : this.waitGate.register(midi, atMs);
-
-    if (!satisfied) return;
+    // FLOW and RHYTHM run a transport, and that is what moves the cursor — the rhythm
+    // branch of `recordNote` returns before ever reaching here. Only Wait-for-Me advances
+    // on the learner's own playing.
+    if (this.practiceMode() !== 'WAIT') return;
+    if (!this.waitGate.register(midi, atMs)) return;
 
     this.advanceStep(atMs);
   }

@@ -322,9 +322,25 @@ export class PracticeAudioService {
     this.session.rewindToChunkStart();
     await this.audio.start();
 
-    // A stop that arrived while the context was resuming was already too late to be
-    // seen by the checks above: `PlayerAudioService.start()` had committed. Undo it.
-    if (token !== this.startToken) this.stop();
+    this.undoIfSuperseded(token);
+  }
+
+  /**
+   * A stop that arrived while the context was resuming was already too late to be seen
+   * by the token checks above: `PlayerAudioService.start()` had committed. Undo it.
+   *
+   * Only when nothing has been scheduled since. A Play that overtook this run shares its
+   * in-flight `start()` promise — `PlayerAudioService` hands the same one to every caller
+   * — so by the time this resumes, the successor may already have laid out its own chunk
+   * and be waiting on the very transport start we are about to undo. This used to call
+   * `stop()`, which bumped the token, emptied the timeline and reset the cursor of an
+   * attempt it never knew about: a Stop button on screen and silence behind it.
+   * `transportScheduled` is false exactly when the only thing running is our own
+   * committed `transport.start()`, and a rewind is all that is needed to undo that.
+   */
+  private undoIfSuperseded(token: number): void {
+    if (token === this.startToken || this.transportScheduled) return;
+    this.audio.rewind();
   }
 
   /**
@@ -678,7 +694,7 @@ export class PracticeAudioService {
     this.session.rewindToChunkStart();
     await this.audio.start();
 
-    if (token !== this.startToken) this.stop();
+    this.undoIfSuperseded(token);
   }
 
   /**
@@ -720,6 +736,15 @@ export class PracticeAudioService {
     this.transportScheduled = false;
     this.beatCounter = 0;
     this.audio.clearSchedule();
+    // `clearSchedule` empties the timeline but leaves the clock running, and every event
+    // above is placed relative to transport zero. Whatever was scheduled next therefore
+    // landed at a time the transport had already passed: the cursor never left the first
+    // step, the end callback never fired, and every press was measured against one fixed
+    // onset while the clock climbed — LATE, for as long as the learner cared to press.
+    // Only the repeating metronome survived, because Tone re-aligns a repeat to the
+    // current tick, which made the surface look alive while nothing else was. A loop pass
+    // was the common way in: it re-enters `startChunk` without going through `stop()`.
+    this.audio.rewind();
     this.clearCountInTimer();
     this.isCountingInState.set(false);
   }

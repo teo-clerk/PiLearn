@@ -447,9 +447,12 @@ export class PracticeSessionViewComponent {
 
   start(): void {
     this.showSummary.set(false);
-    // A demonstration and an attempt cannot share one transport. Silently stopping the
-    // first is better than refusing the second — Play is what the learner came for.
-    if (this.isListening()) this.audio.stop();
+    // Every attempt begins from a stopped, rewound, empty transport, however the learner
+    // arrived here — a demonstration still running, a hand toggle, the summary's "Try
+    // again", a start still waiting on the audio context. Stopping unconditionally is
+    // what `restartChunk` already did; the conditional version left whatever was not
+    // "listening" to be discovered by the next attempt.
+    this.audio.stop();
     // Play is a user gesture; take it as permission rather than starting a transport
     // into a suspended context and producing silence.
     void this.audio.unlock();

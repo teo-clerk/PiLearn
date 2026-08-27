@@ -70,7 +70,13 @@ describe('PracticeSessionService chunk navigation', () => {
             next: () => undefined,
           },
         },
-        { provide: WaitGateService, useValue: { arm: () => undefined, register: () => false, registerAnyKey: () => false, remaining: () => [] } },
+        {
+          provide: WaitGateService,
+          useValue: {
+            arm: () => undefined, reset: () => undefined, register: () => false,
+            registerAnyKey: () => false, remaining: () => [],
+          },
+        },
       ],
     });
     session = TestBed.inject(PracticeSessionService);

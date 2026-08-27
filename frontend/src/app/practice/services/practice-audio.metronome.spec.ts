@@ -34,7 +34,7 @@ describe('PracticeAudioService metronome volume', () => {
     player = jasmine.createSpyObj<PlayerAudioService>('PlayerAudioService', [
       'initSoundFont', 'isAudioBlocked', 'onAudioStateChange', 'schedule',
       'scheduleRepeat', 'scheduleDraw', 'scheduleEnd', 'startCountIn', 'start', 'stop',
-      'clearSchedule', 'stopAllGuideNotes', 'playMetronomeClick', 'playMetronomeClickAt',
+      'rewind', 'clearSchedule', 'stopAllGuideNotes', 'playMetronomeClick', 'playMetronomeClickAt',
       'setGuideInstrument', 'setGuideVolume', 'setMetronomeVolume', 'getCurrentTime',
       'playGuideNote', 'stopGuideNote', 'lookAheadSeconds',
     ]);
