@@ -272,24 +272,23 @@ public class ScoreController implements ScoreApi {
     }
   }
 
+  /**
+   * The delete the account page has always called.
+   *
+   * <p>403 arrives by way of {@link org.pianoml.backend.exception.ScoreAccessDeniedException},
+   * which carries its own status. This used to be a {@code catch (RuntimeException)} that
+   * recovered the status by searching the message for "Unauthorized" — so any other
+   * runtime failure was re-thrown after an NPE on a null message, and rewording the
+   * message would have quietly turned every refusal into a 500.
+   */
   @Override
   public ResponseEntity<Void> scoreIdDelete(String id) {
     Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
     User user = userService.getUserFromAuthentication(authentication);
 
-    try {
-      boolean deleted = scoreService.deleteScore(UUID.fromString(id), user);
-      if (deleted) {
-        return ResponseEntity.noContent().build();
-      } else {
-        return ResponseEntity.notFound().build();
-      }
-    } catch (RuntimeException e) {
-      if (e.getMessage().contains("Unauthorized")) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-      }
-      throw e;
-    }
+    return scoreService.deleteScore(UUID.fromString(id), user)
+      ? ResponseEntity.noContent().build()
+      : ResponseEntity.notFound().build();
   }
 
   @Override

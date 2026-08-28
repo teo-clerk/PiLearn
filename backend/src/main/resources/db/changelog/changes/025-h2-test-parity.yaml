@@ -1,0 +1,102 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # Three columns that exist in the entities and in production, but have never
+  # existed in the database the tests run against.
+  #
+  #   author.composer_bio_link   Author.composerBioLink   changeset 017
+  #   score.youtube_links        Score.youtubeLinks       changeset 017
+  #   score.grade FLOAT          Score.grade (Float)      changeset 018
+  #
+  # 017 and 018 are both `dbms: postgresql`. Nothing was wrong with that at the
+  # time — 017 adds a JSON column and 018 a modifyDataType, neither of which the
+  # authors wanted to reason about under H2 — but the entities are shared, so
+  # under H2 the mapping describes columns that are not there. The cost is not
+  # theoretical: saving an Author through its repository fails with
+  # `Column "composer_bio_link" not found`, which is why no test in this suite
+  # had ever loaded a Score or an Author through JPA. The divergence was
+  # invisible precisely because it made that kind of test impossible to write.
+  #
+  # Test-only by construction: `dbms: h2` cannot run against production, and the
+  # production shape is 017 and 018 — this only brings H2 level with them.
+  # ---------------------------------------------------------------------------
+
+  - changeSet:
+      id: 025-h2-author-composer-bio-link
+      author: pilearn
+      dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - columnExists:
+                schemaName: pianoml
+                tableName: author
+                columnName: composer_bio_link
+      changes:
+        - addColumn:
+            schemaName: pianoml
+            tableName: author
+            columns:
+              - column:
+                  name: composer_bio_link
+                  type: VARCHAR(255)
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            schemaName: pianoml
+            tableName: author
+            columnName: composer_bio_link
+
+  - changeSet:
+      id: 025-h2-score-youtube-links
+      author: pilearn
+      dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - columnExists:
+                schemaName: pianoml
+                tableName: score
+                columnName: youtube_links
+      changes:
+        - addColumn:
+            schemaName: pianoml
+            tableName: score
+            columns:
+              - column:
+                  name: youtube_links
+                  type: JSON
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            schemaName: pianoml
+            tableName: score
+            columnName: youtube_links
+
+  - changeSet:
+      id: 025-h2-score-grade-float
+      author: pilearn
+      dbms: h2
+      comment: >
+        Score.grade is a Float. Left as the INT that changeset 001 created, H2 rounds a
+        grade of 3.5 to 4 on write and hands back 4.0 — a silently wrong value that the
+        production schema, where 018 widened the column, would never produce.
+      preConditions:
+        - onFail: MARK_RAN
+        - columnExists:
+            schemaName: pianoml
+            tableName: score
+            columnName: grade
+      changes:
+        - modifyDataType:
+            schemaName: pianoml
+            tableName: score
+            columnName: grade
+            newDataType: FLOAT
+      rollback:
+        - modifyDataType:
+            schemaName: pianoml
+            tableName: score
+            columnName: grade
+            newDataType: INTEGER

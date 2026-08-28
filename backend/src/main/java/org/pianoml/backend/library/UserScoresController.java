@@ -3,14 +3,18 @@ package org.pianoml.backend.library;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.pianoml.backend.entity.Score;
+import org.pianoml.backend.entity.User;
 import org.pianoml.backend.identity.OwnerScope;
 import org.pianoml.backend.identity.OwnerScopeResolver;
 import org.pianoml.backend.progress.ProgressRequest;
 import org.pianoml.backend.progress.ScoreProgressService;
 import org.pianoml.backend.repository.ScoreRepository;
+import org.pianoml.backend.service.AccountService;
+import org.pianoml.backend.service.ScoreService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -37,6 +41,8 @@ public class UserScoresController {
   private final LibraryService libraryService;
   private final ScoreProgressService progressService;
   private final ScoreRepository scoreRepository;
+  private final ScoreService scoreService;
+  private final AccountService accountService;
 
   /**
    * Every score this learner uploaded, with progress.
@@ -81,6 +87,32 @@ public class UserScoresController {
     }
 
     progressService.record(scope, score, request.toUpdate());
+    return ResponseEntity.noContent().build();
+  }
+
+  /**
+   * Remove a score and everything belonging to it.
+   *
+   * <p>Signed-in callers only. Unlike the reads and the progress write above, this is not
+   * in {@code SecurityConfig}'s permit list, so a guest cannot reach it — their upload is
+   * owned by the shared sentinel account seeded in changeset 022, and a guest session id
+   * in a request body is not a credential worth accepting for a destructive, irreversible
+   * operation. A guest's uploads still expire with their session rather than by request.
+   *
+   * <p>Same authorisation and same implementation as {@code DELETE /score/{id}/info},
+   * which the account page calls; this is the route on the surface the library itself
+   * uses. Ownership is decided in {@link org.pianoml.backend.service.ScoreService}, which
+   * throws {@link org.pianoml.backend.exception.ScoreAccessDeniedException} — carrying
+   * its own 403 — rather than returning a status this method would have to translate.
+   */
+  @DeleteMapping("/{scoreId}")
+  public ResponseEntity<Void> deleteScore(@PathVariable UUID scoreId) {
+    User requester = accountService.getUserFromAuthentication(
+        SecurityContextHolder.getContext().getAuthentication());
+
+    if (!scoreService.deleteScore(scoreId, requester)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No score with id " + scoreId);
+    }
     return ResponseEntity.noContent().build();
   }
 }

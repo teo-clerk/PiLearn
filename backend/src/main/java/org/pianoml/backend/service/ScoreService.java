@@ -8,6 +8,7 @@ import org.pianoml.backend.entity.Author;
 import org.pianoml.backend.entity.Genre;
 import org.pianoml.backend.entity.Score;
 import org.pianoml.backend.entity.User;
+import org.pianoml.backend.exception.ScoreAccessDeniedException;
 import org.pianoml.backend.mapper.AuthorMapper;
 import org.pianoml.backend.mapper.GenreMapper;
 import org.pianoml.backend.mapper.ScoreMapper;
@@ -15,11 +16,15 @@ import org.pianoml.backend.model.*;
 import org.pianoml.backend.repository.GenreRepository;
 import org.pianoml.backend.repository.ScoreRepository;
 import org.pianoml.backend.repository.UserPlayCountRepository;
+import org.pianoml.backend.storage.ScoreStorageService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -73,6 +78,9 @@ public class ScoreService {
 
   @Autowired
   private PackService packService;
+
+  @Autowired
+  private ScoreStorageService storageService;
 
   public static String makeBucketKeyFromScore(Score score) {
     String secondId = score.getMbid() != null ? score.getMbid().toString() : score.getId().toString();
@@ -352,6 +360,13 @@ public class ScoreService {
     return Optional.empty();
   }
 
+  /**
+   * Remove a score, everything the database hangs off it, and everything it stored.
+   *
+   * @param authenticatedUser the caller; must own the score or be an admin
+   * @return false when no such score exists, so the caller can answer 404
+   * @throws ScoreAccessDeniedException when the caller is neither owner nor admin
+   */
   @Transactional
   public boolean deleteScore(UUID id, User authenticatedUser) {
     Optional<Score> scoreOpt = scoreRepository.findById(id);
@@ -360,39 +375,89 @@ public class ScoreService {
     }
 
     Score score = scoreOpt.get();
-
-    // Check if user is owner or has admin role
-    boolean isOwner = score.getOwner().getId().equals(authenticatedUser.getId());
-    boolean isAdmin = Arrays.stream(authenticatedUser.getRoles().split(","))
-      .anyMatch(role -> "ADMIN".equals(role.trim()));
-
-    if (!isOwner && !isAdmin) {
-      throw new RuntimeException("Unauthorized: Only owner or admin can delete this score");
+    if (!mayDelete(score, authenticatedUser)) {
+      throw new ScoreAccessDeniedException("Only the owner or an admin can delete this score.");
     }
 
-    // Delete user play counts first to avoid foreign key constraint violation
+    // Read while the entity is still attached — purgeArtefacts runs after the commit,
+    // by which point this Score describes a row that no longer exists.
+    String legacyKey =
+        Boolean.TRUE.equals(score.getHasFiles()) ? makeBucketKeyFromScore(score) : null;
+
+    // user_play_count's foreign key carries no ON DELETE CASCADE (changeset 007), so
+    // these rows have to go first or the delete below fails. Everything else that
+    // references a score cascades at the database: score_document (021), score_progress
+    // (023), workload and youtube_rank (024).
     userPlayCountRepository.deleteByScoreId(id);
-    log.info("Successfully deleted user play counts for score: " + id);
+    scoreRepository.delete(score);
 
-    // Delete from S3 if files exist
-    if (score.getHasFiles() != null && score.getHasFiles()) {
-      try {
-        String key = makeBucketKeyFromScore(score);
-        s3Client.deleteObject(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.builder()
-          .bucket(bucketName)
-          .key(key)
-          .build());
-        log.info("Successfully deleted S3 object: " + key);
-      } catch (S3Exception e) {
-        log.warn("Failed to delete S3 object for score " + id + ": " + e.getMessage());
-        // Continue with database deletion even if S3 deletion fails
+    purgeArtefactsAfterCommit(id, legacyKey);
+    log.info("deleted score {}", id);
+    return true;
+  }
+
+  /** Owner or admin. {@code roles} is a comma-joined column and may be null. */
+  private boolean mayDelete(Score score, User user) {
+    if (user == null) {
+      return false;
+    }
+    if (score.getOwner() != null && score.getOwner().getId().equals(user.getId())) {
+      return true;
+    }
+    String roles = user.getRoles();
+    return roles != null
+        && Arrays.stream(roles.split(",")).anyMatch(role -> "ADMIN".equals(role.trim()));
+  }
+
+  /**
+   * Delete the stored artefacts once the row is definitely gone.
+   *
+   * <p>Ordering is the whole point. Purging inside the transaction risks the worse of the
+   * two failures: the objects are destroyed non-transactionally, the commit then fails,
+   * and the learner is left with a score in their library that can never be played
+   * again. Leaking objects for a row that is definitely deleted is the cheaper failure —
+   * invisible to the learner, and recoverable by anything that can list a prefix.
+   *
+   * <p>For the same reason a storage failure is logged rather than rethrown: by the time
+   * it happens the deletion has already been committed and reported, and an exception
+   * here would only turn a successful delete into a 500.
+   */
+  private void purgeArtefactsAfterCommit(UUID scoreId, String legacyKey) {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      // No transaction to wait for — a direct call from a unit test, or a caller that
+      // dropped @Transactional. Purging now is still better than not purging.
+      purgeArtefacts(scoreId, legacyKey);
+      return;
+    }
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+      @Override
+      public void afterCommit() {
+        purgeArtefacts(scoreId, legacyKey);
       }
+    });
+  }
+
+  private void purgeArtefacts(UUID scoreId, String legacyKey) {
+    try {
+      storageService.deleteAllForScore(scoreId);
+    } catch (RuntimeException e) {
+      log.warn("score {} is deleted but its raw/derived objects were left behind", scoreId, e);
     }
 
-    // Delete from database
-    scoreRepository.delete(score);
-    log.info("Successfully deleted score: " + id);
-    return true;
+    // The legacy zip lives under scores/{owner}/{mbid}/{version}.zip, outside both
+    // prefixes above, and only ever exists for a score packed by the old pipeline.
+    if (legacyKey == null) {
+      return;
+    }
+    try {
+      s3Client.deleteObject(DeleteObjectRequest.builder()
+        .bucket(bucketName)
+        .key(legacyKey)
+        .build());
+      log.info("deleted legacy object {}", legacyKey);
+    } catch (S3Exception e) {
+      log.warn("score {} is deleted but {} was left behind", scoreId, legacyKey, e);
+    }
   }
 
 

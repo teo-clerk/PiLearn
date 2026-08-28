@@ -49,3 +49,7 @@ databaseChangeLog:
       file: db/changelog/changes/022-guest-uploads.yaml
   - include:
       file: db/changelog/changes/023-learner-profile-progress.yaml
+  - include:
+      file: db/changelog/changes/024-add-score-fks.yaml
+  - include:
+      file: db/changelog/changes/025-h2-test-parity.yaml

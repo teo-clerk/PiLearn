@@ -1,0 +1,199 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # Two tables have carried a score id with nothing behind it.
+  #
+  #   workload.scoreid      changeset 002 — declared `uuid, nullable: true`, no FK
+  #   youtube_rank.score_id changeset 019 — declared `NOT NULL`, no FK
+  #
+  # Nothing ever removed either when its score was deleted, and
+  # ScoreService.deleteScore does not know the tables exist: it deletes
+  # user_play_count rows by hand (that FK has no cascade) and then the score,
+  # and leaves the OMR job history and the video rankings behind. score_document
+  # (021) and score_progress (023) already cascade at the database, so those two
+  # were the whole remaining gap.
+  #
+  # ON DELETE CASCADE rather than SET NULL for both: neither row means anything
+  # without its score. A workload is one OMR job for one score; a youtube_rank
+  # is a per-score vote count, and uq_youtube_rank_score_video keeps an orphan
+  # alive forever — a stale row for a deleted score permanently occupies the
+  # (score_id, video_id) slot that a re-upload of the same piece would need.
+  #
+  # These are new changesets rather than edits to 002 and 019: both are applied
+  # everywhere, and editing an applied changeset breaks its checksum.
+  # ---------------------------------------------------------------------------
+
+  - changeSet:
+      id: 024-detach-orphan-workloads
+      author: pilearn
+      comment: >
+        Existing workload rows pointing at a score that is already gone. The FK below
+        cannot be added while they exist.
+
+        Detached rather than deleted: scoreid is nullable, so nulling satisfies the
+        constraint without destroying job history whose reason for existing we cannot
+        reconstruct. Future deletes cascade, because those we know are deliberate.
+
+        No rollback — the original score ids are gone once this runs.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - foreignKeyConstraintExists:
+                schemaName: pianoml
+                foreignKeyTableName: workload
+                foreignKeyName: fk_workload_score
+      changes:
+        - sql:
+            sql: >
+              UPDATE pianoml.workload
+              SET scoreid = NULL
+              WHERE scoreid IS NOT NULL
+                AND scoreid NOT IN (SELECT id FROM pianoml.score)
+
+  - changeSet:
+      id: 024-workload-score-fk
+      author: pilearn
+      comment: An OMR job belongs to one score and outlives nothing.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - foreignKeyConstraintExists:
+                schemaName: pianoml
+                foreignKeyTableName: workload
+                foreignKeyName: fk_workload_score
+      changes:
+        - addForeignKeyConstraint:
+            constraintName: fk_workload_score
+            baseTableName: workload
+            baseTableSchemaName: pianoml
+            baseColumnNames: scoreid
+            referencedTableName: score
+            referencedTableSchemaName: pianoml
+            referencedColumnNames: id
+            onDelete: CASCADE
+      rollback:
+        - dropForeignKeyConstraint:
+            baseTableName: workload
+            baseTableSchemaName: pianoml
+            constraintName: fk_workload_score
+
+  - changeSet:
+      id: 024-youtube-rank-h2-parity
+      author: pilearn
+      dbms: h2
+      comment: >
+        youtube_rank on the test database.
+
+        Changeset 019 is dbms: postgresql, so this table has never existed under H2 and
+        the cascade added below would be the one clause in this file that no test could
+        ever reach. Mirrors 019 + 020, with H2's json in place of jsonb.
+
+        Test-only by construction — a dbms: h2 changeset cannot run against production.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - tableExists:
+                schemaName: pianoml
+                tableName: youtube_rank
+      changes:
+        - createTable:
+            schemaName: pianoml
+            tableName: youtube_rank
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: score_id
+                  type: UUID
+                  constraints:
+                    nullable: false
+              - column:
+                  name: video_id
+                  type: VARCHAR(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: rank
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: views
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: reports
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: youtube_video_api_info
+                  type: json
+                  constraints:
+                    nullable: true
+        - addUniqueConstraint:
+            schemaName: pianoml
+            tableName: youtube_rank
+            columnNames: score_id, video_id
+            constraintName: uq_youtube_rank_score_video
+      rollback:
+        - dropTable:
+            schemaName: pianoml
+            tableName: youtube_rank
+
+  - changeSet:
+      id: 024-delete-orphan-youtube-ranks
+      author: pilearn
+      comment: >
+        Same problem as the workloads above, without the same escape: score_id is
+        NOT NULL, so an orphan can only be removed. What is lost is the vote count for
+        videos attached to a score nobody can reach.
+
+        No rollback.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - foreignKeyConstraintExists:
+                schemaName: pianoml
+                foreignKeyTableName: youtube_rank
+                foreignKeyName: fk_youtube_rank_score
+      changes:
+        - sql:
+            sql: >
+              DELETE FROM pianoml.youtube_rank
+              WHERE score_id NOT IN (SELECT id FROM pianoml.score)
+
+  - changeSet:
+      id: 024-youtube-rank-score-fk
+      author: pilearn
+      comment: Video rankings belong to one score.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - foreignKeyConstraintExists:
+                schemaName: pianoml
+                foreignKeyTableName: youtube_rank
+                foreignKeyName: fk_youtube_rank_score
+      changes:
+        - addForeignKeyConstraint:
+            constraintName: fk_youtube_rank_score
+            baseTableName: youtube_rank
+            baseTableSchemaName: pianoml
+            baseColumnNames: score_id
+            referencedTableName: score
+            referencedTableSchemaName: pianoml
+            referencedColumnNames: id
+            onDelete: CASCADE
+      rollback:
+        - dropForeignKeyConstraint:
+            baseTableName: youtube_rank
+            baseTableSchemaName: pianoml
+            constraintName: fk_youtube_rank_score

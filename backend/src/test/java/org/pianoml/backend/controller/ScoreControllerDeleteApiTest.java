@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.pianoml.backend.entity.User;
+import org.pianoml.backend.exception.ScoreAccessDeniedException;
 import org.pianoml.backend.repository.ScoreRepository;
 import org.pianoml.backend.repository.UserRepository;
 import org.pianoml.backend.repository.YoutubeRankRepository;
@@ -92,6 +93,12 @@ public class ScoreControllerDeleteApiTest {
       .andExpect(status().isNotFound());
   }
 
+  /**
+   * The refusal is a typed exception carrying its own status, not a message the
+   * controller has to recognise. This used to stub a bare {@code RuntimeException} whose
+   * text the controller searched for "Unauthorized" — a contract that any rewording, or
+   * any runtime failure with a null message, would have broken silently.
+   */
   @Test
   void delete_forbidden_returns403() throws Exception {
     UUID scoreId = UUID.randomUUID();
@@ -100,7 +107,7 @@ public class ScoreControllerDeleteApiTest {
     withAuth(user);
 
     when(scoreService.deleteScore(eq(scoreId), eq(user)))
-      .thenThrow(new RuntimeException("Unauthorized: Only owner or admin can delete this score"));
+      .thenThrow(new ScoreAccessDeniedException("Only the owner or an admin can delete this score."));
 
     mockMvc.perform(delete("/score/{id}/info", scoreId))
       .andExpect(status().isForbidden());
