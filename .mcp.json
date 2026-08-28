@@ -6,7 +6,7 @@
       "args": [
         "-y",
         "@modelcontextprotocol/server-postgres@0.6.2",
-        "postgresql://${DB_USERNAME:-pilearn}:${DB_PASSWORD}@localhost:${DB_PORT:-5432}/pianoml"
+        "postgresql://${DB_USERNAME:-pilearn}:${DB_PASSWORD}@localhost:${DB_PORT}/pianoml"
       ],
       "env": {}
     }
