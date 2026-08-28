@@ -152,3 +152,6 @@ scratch/
 
 # Local worker virtualenv (tools/dev-up.sh and the runbook create this)
 worker/.venv/
+
+# Knowledge-graph output (graphify skill); regenerated on demand, never reviewed.
+/graphify-out/
