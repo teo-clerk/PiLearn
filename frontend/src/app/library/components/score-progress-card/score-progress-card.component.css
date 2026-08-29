@@ -77,3 +77,22 @@
 .card__status--failed {
   background: color-mix(in srgb, #ef4444 14%, transparent);
 }
+
+/*
+ * Deliberately quiet, and last in the card.
+ *
+ * Deleting a score is irreversible and is never the reason someone opened their library,
+ * so it reads as a link rather than competing with "Resume practice" for the same glance.
+ * It gains weight on hover, once the pointer says that is what was meant.
+ */
+.card__delete {
+  @apply mt-2 self-start rounded-lg px-2 py-1 text-xs transition-colors;
+  color: color-mix(in srgb, #ef4444 80%, currentColor);
+  background: transparent;
+}
+
+.card__delete:hover,
+.card__delete:focus-visible {
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: #ef4444;
+}

@@ -401,12 +401,18 @@ export class PracticeSessionViewComponent {
   }
 
   /**
-   * The score is gone. Take the learner back to their library and forget it.
+   * The score is gone. Take the learner back to their library, forget it, and say so.
    *
-   * Silent, because there is nothing here for them to decide. An error panel on a score
-   * that does not exist offers a retry that cannot succeed and a screen with no exit but
-   * the back button — which returns to a library still listing the same dead entry, ready
-   * to be clicked again.
+   * No error panel: one on a score that does not exist offers a retry that cannot
+   * succeed, on a screen whose only exit is the back button — which returns to a library
+   * still listing the same dead entry, ready to be clicked again. So the row is dropped
+   * and the learner is moved somewhere they can act.
+   *
+   * The move itself used to be silent. That was wrong in a way only visible from the
+   * learner's side: they click a score, the screen changes to a different page, and
+   * nothing anywhere says why. A sentence on the library they land on costs nothing and
+   * is the difference between "that piece is gone" and "this app just did something
+   * strange". It is a notice rather than an error because there is nothing to retry.
    *
    * The library holds its list for the browser session, so dropping the row here is what
    * stops the loop; the next real load will re-fetch from the backend either way.
@@ -414,6 +420,7 @@ export class PracticeSessionViewComponent {
   private leaveGhostScore(scoreId: string): void {
     this.isBootstrapping.set(false);
     this.myScores.forget(scoreId);
+    this.myScores.announce('That score is no longer available, so it was removed from your library.');
     void this.router.navigate(['/library/my-scores'], { replaceUrl: true });
   }
 

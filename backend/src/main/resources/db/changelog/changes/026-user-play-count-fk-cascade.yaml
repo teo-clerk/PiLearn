@@ -1,0 +1,59 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # The last child table that did not clean up after itself.
+  #
+  # fk_user_play_count_score (changeset 007) is the one foreign key to
+  # pianoml.score created without a delete rule, so it defaults to NO ACTION:
+  # deleting a score that anyone had ever played failed outright. ScoreService
+  # worked around it by deleting the play counts by hand first — a workaround
+  # that only holds as long as every future delete path remembers to repeat it.
+  #
+  # With 024 this was the only table left needing that treatment; score_document
+  # (021), score_progress (023), workload and youtube_rank (024) all cascade.
+  # Making this one match lets the service stop special-casing it.
+  #
+  # No orphan cleanup, unlike 024: this column has always had a foreign key, so
+  # the database has never permitted an orphan here.
+  #
+  # A constraint's delete rule cannot be altered in place — it is dropped and
+  # recreated. Both statements are in one changeset so a failure rolls back
+  # together rather than leaving the column unconstrained.
+  # ---------------------------------------------------------------------------
+
+  - changeSet:
+      id: 026-user-play-count-score-cascade
+      author: pilearn
+      comment: A play count is a fact about a score. Without the score it is not a fact about anything.
+      preConditions:
+        - onFail: MARK_RAN
+        - foreignKeyConstraintExists:
+            schemaName: pianoml
+            foreignKeyTableName: user_play_count
+            foreignKeyName: fk_user_play_count_score
+      changes:
+        - dropForeignKeyConstraint:
+            baseTableSchemaName: pianoml
+            baseTableName: user_play_count
+            constraintName: fk_user_play_count_score
+        - addForeignKeyConstraint:
+            constraintName: fk_user_play_count_score
+            baseTableName: user_play_count
+            baseTableSchemaName: pianoml
+            baseColumnNames: score_id
+            referencedTableName: score
+            referencedTableSchemaName: pianoml
+            referencedColumnNames: id
+            onDelete: CASCADE
+      rollback:
+        - dropForeignKeyConstraint:
+            baseTableSchemaName: pianoml
+            baseTableName: user_play_count
+            constraintName: fk_user_play_count_score
+        - addForeignKeyConstraint:
+            constraintName: fk_user_play_count_score
+            baseTableName: user_play_count
+            baseTableSchemaName: pianoml
+            baseColumnNames: score_id
+            referencedTableName: score
+            referencedTableSchemaName: pianoml
+            referencedColumnNames: id

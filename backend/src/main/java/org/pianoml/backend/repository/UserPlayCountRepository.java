@@ -34,14 +34,11 @@ public interface UserPlayCountRepository extends CrudRepository<UserPlayCount, U
       """, nativeQuery = true)
   void incrementPlayCount(@Param("userId") UUID userId, @Param("scoreId") UUID scoreId);
 
-  /**
-   * Supprime tous les enregistrements de compteur de lecture pour un score donné.
-   *
-   * @param scoreId L'ID du score
-   */
-  @Transactional
-  @Modifying
-  @Query(value = "DELETE FROM pianoml.user_play_count WHERE score_id = :scoreId", nativeQuery = true)
-  void deleteByScoreId(@Param("scoreId") UUID scoreId);
+  // deleteByScoreId lived here so ScoreService could clear the play counts before
+  // deleting a score: fk_user_play_count_score was created without a delete rule, so the
+  // delete failed on any score anyone had played. Changeset 026 gave the constraint an
+  // ON DELETE CASCADE and the database does it now. Removed rather than left in place —
+  // an unused delete-by-score method reads as though the cleanup still has to be asked
+  // for by hand.
 }
 

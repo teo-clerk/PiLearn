@@ -384,11 +384,11 @@ public class ScoreService {
     String legacyKey =
         Boolean.TRUE.equals(score.getHasFiles()) ? makeBucketKeyFromScore(score) : null;
 
-    // user_play_count's foreign key carries no ON DELETE CASCADE (changeset 007), so
-    // these rows have to go first or the delete below fails. Everything else that
-    // references a score cascades at the database: score_document (021), score_progress
-    // (023), workload and youtube_rank (024).
-    userPlayCountRepository.deleteByScoreId(id);
+    // Every table that references a score now cascades at the database:
+    // score_document (021), score_progress (023), workload and youtube_rank (024),
+    // user_play_count (026). This method used to delete the play counts by hand,
+    // because theirs was the one foreign key created without a delete rule — a
+    // workaround that held only as long as every future delete path remembered it.
     scoreRepository.delete(score);
 
     purgeArtefactsAfterCommit(id, legacyKey);

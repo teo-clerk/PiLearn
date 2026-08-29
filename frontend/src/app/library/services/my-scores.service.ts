@@ -1,9 +1,18 @@
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { catchError, of, tap } from 'rxjs';
+import { Observable, catchError, map, of, tap, throwError } from 'rxjs';
 import { SKIP_AUTH_REDIRECT } from '../../account/interceptors/auth.interceptor';
 import { GuestSessionService } from '../../core/session/guest-session.service';
+import { ScoreDocumentService } from '../../core/score/score-document.service';
 import { environment } from '../../../environments/environment';
+
+/**
+ * How long a notice stays up.
+ *
+ * Long enough to read a sentence after a page change has just pulled the eye elsewhere,
+ * short enough not to sit over the library. Dismissable either way.
+ */
+const NOTICE_MS = 6_000;
 
 /** Ingestion state, in the same words the upload screen uses. */
 export type LibraryStatus =
@@ -49,17 +58,30 @@ export interface LibraryEntry {
 export class MyScoresService {
   private readonly http = inject(HttpClient);
   private readonly guestSession = inject(GuestSessionService);
+  private readonly documents = inject(ScoreDocumentService);
   private readonly baseUrl = environment.api;
 
   private readonly entriesState = signal<readonly LibraryEntry[]>([]);
   private readonly loadingState = signal(false);
   private readonly errorState = signal<string | null>(null);
   private readonly loadedState = signal(false);
+  private readonly noticeState = signal<string | null>(null);
+
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly entries = this.entriesState.asReadonly();
   readonly isLoading = this.loadingState.asReadonly();
   readonly error = this.errorState.asReadonly();
   readonly loaded = this.loadedState.asReadonly();
+
+  /**
+   * A sentence to show the learner once, about something that already happened.
+   *
+   * Deliberately not {@link error}, which describes the state of the list itself and
+   * comes with a "Try again". A notice is the outcome of an action — a score deleted, a
+   * score that turned out to be gone — and there is nothing to retry.
+   */
+  readonly notice = this.noticeState.asReadonly();
 
   readonly isEmpty = computed(
     () => this.loadedState() && this.entriesState().length === 0 && !this.errorState(),
@@ -119,6 +141,65 @@ export class MyScoresService {
     this.entriesState.update((entries) =>
       entries.filter((entry) => entry.scoreId !== scoreId),
     );
+    // The document, alignment index and MusicXML for this score are cached by id for the
+    // browser session. Left behind, a score re-uploaded under the same id would serve the
+    // old engraving, and a deleted one would keep answering from memory after the row it
+    // came from was gone.
+    this.documents.invalidate(scoreId);
+  }
+
+  /**
+   * Delete a score for good, then drop every trace of it the client is still holding.
+   *
+   * A 404 is treated as success. It means the score was already gone — deleted in
+   * another tab, or from a database that has since been wiped — and the learner asked
+   * for exactly the state they are now in. Reporting a failure would leave the row on
+   * screen and invite them to try again at something that has already happened.
+   *
+   * Everything else propagates. A 403 in particular must not be swallowed: it is what
+   * the backend answers for a score belonging to someone else, and quietly removing the
+   * row would tell the learner their score was deleted when it was not.
+   */
+  deleteScore(scoreId: string): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/api/v1/scores/${scoreId}`).pipe(
+      catchError((error: unknown) => {
+        if (error instanceof HttpErrorResponse && error.status === 404) {
+          return of(void 0);
+        }
+        return throwError(() => error);
+      }),
+      tap(() => this.forget(scoreId)),
+      map(() => void 0),
+    );
+  }
+
+  /**
+   * Say something to the learner on the library screen.
+   *
+   * Auto-expires, because by the time it is shown the thing it describes is already
+   * done; it is confirmation, not a decision. Callers may also dismiss it, and a second
+   * notice replaces the first rather than queueing — two stacked messages about two
+   * different scores would be worse than the most recent one alone.
+   */
+  announce(message: string): void {
+    this.clearNoticeTimer();
+    this.noticeState.set(message);
+    this.noticeTimer = setTimeout(() => {
+      this.noticeState.set(null);
+      this.noticeTimer = null;
+    }, NOTICE_MS);
+  }
+
+  dismissNotice(): void {
+    this.clearNoticeTimer();
+    this.noticeState.set(null);
+  }
+
+  private clearNoticeTimer(): void {
+    if (this.noticeTimer !== null) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
   }
 
   /** Save where the learner got to. Fire-and-forget: never block practice on it. */

@@ -27,12 +27,13 @@ public interface GenreRepository extends CrudRepository<Genre, UUID> {
          "WHERE g.mbid = :id GROUP BY g.id, g.mbid, g.name")
   Optional<Object[]> findByIdWithScoreCountRaw(UUID id);
 
-  // batch lookup by auto-generated id
+  // Batch lookup by the internal, app-generated id. This is what resolves
+  // genre_tree.genre_id to a name — see GenreTreeService.getTree.
   List<Genre> findByIdIn(Collection<UUID> ids);
 
-  // batch lookup by MBID (used to map genre_tree.genre_id -> genre.name)
-  List<Genre> findByMbidIn(Collection<UUID> mbids);
-
-  Optional<Genre> findByMbid(UUID mbid);
-
+  // findByMbidIn and findByMbid were declared here for a genre_tree keyed on
+  // MusicBrainz ids and never called: every query in this application, including
+  // ScoreRepositoryImpl's genre_tree joins, resolves a genre by its internal id.
+  // Left in place they read as evidence for the MBID story the comments used to tell,
+  // and the next person to touch genre_tree would reasonably believe them.
 }

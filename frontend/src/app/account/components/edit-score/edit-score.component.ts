@@ -1,8 +1,10 @@
-import { Component, OnInit, ChangeDetectorRef, HostListener } from '@angular/core';
+import { Component, OnInit, ChangeDetectorRef, HostListener, inject } from '@angular/core';
 
+import { HttpErrorResponse } from '@angular/common/http';
 import { ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ScoreService, ScoreApiInfo, GenreService, GenreApiInfo } from '../../../core/api';
+import { MyScoresService } from '../../../library/services/my-scores.service';
 import { AuthService } from '../../services/auth.service';
 import { AuthorSearchModalComponent } from '../author-search-modal/author-search-modal.component';
 import { ScoreBasicInfoComponent } from "../../../library/components/score-basic-info/score-basic-info.component";
@@ -36,6 +38,8 @@ export class EditScoreComponent implements OnInit {
   // Custom dropdown properties
   showLeftHandDropdown = false;
   showRightHandDropdown = false;
+
+  private readonly myScores = inject(MyScoresService);
 
   constructor(
     private fb: FormBuilder,
@@ -326,7 +330,12 @@ export class EditScoreComponent implements OnInit {
     this.error = null;
     this.cdr.detectChanges();
 
-    this.scoreService.scoreIdDelete(this.scoreId).subscribe({
+    // Goes through MyScoresService rather than the generated client, so that the one
+    // place that knows what deleting a score means to this browser — drop the library
+    // row, drop the cached document, index and MusicXML — runs whichever screen asked.
+    // The generated scoreIdDelete still exists and still works; it simply leaves all of
+    // that behind, and a stale card in the library outlives the score it points at.
+    this.myScores.deleteScore(this.scoreId).subscribe({
       next: () => {
         this.deleting = false;
         this.showDeleteConfirmation = false;
@@ -335,10 +344,12 @@ export class EditScoreComponent implements OnInit {
         this.router.navigate(['/account/scores']);
       },
       error: (error) => {
-        this.error = error.message || 'Failed to delete score';
+        this.error =
+          error instanceof HttpErrorResponse && error.status === 403
+            ? 'That score belongs to a different account.'
+            : 'The score could not be deleted. Try again in a moment.';
         this.deleting = false;
         this.showDeleteConfirmation = false;
-        console.error('Error deleting score:', error);
         this.cdr.detectChanges();
       }
     });

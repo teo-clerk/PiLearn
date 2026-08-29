@@ -24,21 +24,22 @@ public class GenreTreeService {
     Map<UUID, GenreTreeNodeDto> map = new HashMap<>();
 
     // create DTOs
-    Set<UUID> mbids = new HashSet<>();
+    Set<UUID> genreIds = new HashSet<>();
     for (GenreTree g : all) {
-      if (g.getId() != null) mbids.add(g.getId());
+      if (g.getId() != null) genreIds.add(g.getId());
     }
     Map<UUID, String> names = new HashMap<>();
-    if (!mbids.isEmpty()) {
-      genreRepository.findByIdIn(mbids).forEach(genre -> names.put(genre.getId(), genre.getName()));
+    if (!genreIds.isEmpty()) {
+      genreRepository.findByIdIn(genreIds).forEach(genre -> names.put(genre.getId(), genre.getName()));
     }
 
     for (GenreTree g : all) {
       GenreTreeNodeDto d = new GenreTreeNodeDto();
       d.setId(g.getId());
       d.setParent_id(g.getParent() != null ? g.getParent().getId() : null);
-      // try to get name from Genre table
-      // the genre_tree.genre_id stores the genre MBID, so lookup by mbid
+      // Name comes from the genre table, keyed on genre.id. Null when this row refers to
+      // a genre that does not exist — nothing constrains genre_tree.genre_id, so that is
+      // an ordinary outcome rather than an error.
       if (g.getId() != null) d.setName(names.get(g.getId()));
       map.put(g.getId(), d);
     }
@@ -115,7 +116,7 @@ public class GenreTreeService {
     GenreTreeNodeDto dto = new GenreTreeNodeDto();
     dto.setId(saved.getId());
     dto.setParent_id(saved.getParent() != null ? saved.getParent().getId() : null);
-    // same MBID lookup as above — resolve single name if present
+    // Same genre.id lookup as above — resolve the single name if there is one.
     if (saved.getId() != null) {
       genreRepository.findById(saved.getId()).ifPresent(g -> dto.setName(g.getName()));
     }

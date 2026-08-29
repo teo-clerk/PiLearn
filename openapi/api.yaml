@@ -1460,7 +1460,12 @@ components:
         mbid:
           type: string
           format: uuid
-          description: MusicBrainz ID (MBID) of the genre (stored in genre_tree.genre_id)
+          description: >
+            The genre's internal id (genre.id), which is what genre_tree.genre_id holds —
+            not a MusicBrainz id, despite this property's name. Both are UUIDs, which is
+            how the two came to be confused; every query behind this endpoint resolves a
+            genre by genre.id. The property name is left as-is to avoid breaking the
+            published contract, and the server in fact serialises this field as `id`.
         name:
           type: string
         parent_id:

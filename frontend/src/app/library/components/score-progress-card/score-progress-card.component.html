@@ -46,4 +46,15 @@
       {{ statusLabel() }}
     </p>
   }
+
+  @if (canDelete()) {
+    <button
+      type="button"
+      class="card__delete"
+      (click)="onRemove()"
+      [attr.aria-label]="'Delete ' + entry().title"
+    >
+      Delete
+    </button>
+  }
 </article>

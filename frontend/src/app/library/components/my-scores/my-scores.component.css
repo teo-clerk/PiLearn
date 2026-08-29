@@ -75,3 +75,23 @@
   @apply grid list-none gap-4 p-0;
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
 }
+
+/*
+ * A notice sits between the guest banner and the list: it reports something that has
+ * already happened, so it must be readable without being alarming. Green rather than the
+ * accent, so it is not mistaken for the guest prompt directly above it.
+ */
+.my-scores__notice {
+  @apply mb-5 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm;
+  border-color: color-mix(in srgb, #22c55e 30%, transparent);
+  background: color-mix(in srgb, #22c55e 10%, transparent);
+}
+
+.my-scores__notice-close {
+  @apply -mt-1 shrink-0 rounded px-2 text-lg leading-none opacity-60 transition-opacity;
+}
+
+.my-scores__notice-close:hover,
+.my-scores__notice-close:focus-visible {
+  @apply opacity-100;
+}

@@ -8,7 +8,8 @@ import java.util.UUID;
 
 @Data
 public class GenreTreeNodeDto {
-  // mbid is the external MusicBrainz id stored in the genre_tree table
+  // A genre.id, the same identifier score.genre_id points at — NOT a MusicBrainz id,
+  // whatever this comment used to claim. See GenreTree for why the two got confused.
   private UUID id;
   private String name;
   private UUID parent_id;

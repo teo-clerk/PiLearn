@@ -19,7 +19,16 @@ import type { LibraryEntry } from '../../services/my-scores.service';
 export class ScoreProgressCardComponent {
   readonly entry = input.required<LibraryEntry>();
 
+  /**
+   * Whether to offer deletion at all.
+   *
+   * Off for a guest: their upload is owned by the shared sentinel account, so the
+   * backend refuses the delete, and a button that always fails is worse than no button.
+   */
+  readonly canDelete = input(false);
+
   readonly resume = output<LibraryEntry>();
+  readonly remove = output<LibraryEntry>();
 
   /**
    * Whether the score can be opened.
@@ -72,5 +81,15 @@ export class ScoreProgressCardComponent {
 
   onResume(): void {
     if (this.isPlayable()) this.resume.emit(this.entry());
+  }
+
+  /**
+   * Unlike {@link onResume}, not gated on {@link isPlayable}.
+   *
+   * A score that failed to process is exactly the one a learner most wants rid of, and
+   * until now it was the only card in the library with no action on it at all.
+   */
+  onRemove(): void {
+    if (this.canDelete()) this.remove.emit(this.entry());
   }
 }

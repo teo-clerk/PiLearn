@@ -1,10 +1,11 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { GuestSessionService } from '../../core/session/guest-session.service';
+import { ScoreDocumentService } from '../../core/score/score-document.service';
 import { MyScoresService } from './my-scores.service';
 
 /**
@@ -106,6 +107,136 @@ describe('MyScoresService', () => {
         .expectOne((req) => req.url.endsWith('/api/v1/scores/score-1/progress'))
         .error(new ProgressEvent('fail')),
     ).not.toThrow();
+  });
+
+  /**
+   * Deleting a score.
+   *
+   * The list is fetched once and held for the browser session, and the document, index
+   * and MusicXML are cached by score id on top of that. A delete that only reached the
+   * server would leave a card pointing at nothing and a cache that still answers for it,
+   * so what these pin down is that the client catches up — and, just as importantly,
+   * that it does not catch up when the score is still there.
+   */
+  describe('deleteScore', () => {
+    /** Load one score into the list so there is something to remove. */
+    function loadOneScore(scoreId: string, title = 'Piece'): void {
+      service.load();
+      http
+        .expectOne((req) => req.url.endsWith('/api/v1/scores/library'))
+        .flush([entry({ scoreId, title })]);
+    }
+
+    it('asks the v1 endpoint to delete, and drops the row when it does', () => {
+      loadOneScore('score-1');
+
+      service.deleteScore('score-1').subscribe();
+
+      const request = http.expectOne((req) => req.url.endsWith('/api/v1/scores/score-1'));
+      expect(request.request.method).toBe('DELETE');
+      request.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(service.entries().length).toBe(0);
+    });
+
+    it('drops the cached document as well as the row', () => {
+      const documents = TestBed.inject(ScoreDocumentService);
+      const invalidate = spyOn(documents, 'invalidate');
+      loadOneScore('score-1');
+
+      service.deleteScore('score-1').subscribe();
+      http
+        .expectOne((req) => req.url.endsWith('/api/v1/scores/score-1'))
+        .flush(null, { status: 204, statusText: 'No Content' });
+
+      // Without this a score re-uploaded under the same id would render the engraving of
+      // the one that was deleted.
+      expect(invalidate).toHaveBeenCalledWith('score-1');
+    });
+
+    /**
+     * Already gone is the state the learner asked for. Reporting a failure would leave
+     * the card on screen and invite them to retry something that has happened.
+     */
+    it('treats a 404 as the score already being gone', () => {
+      loadOneScore('score-1');
+      let failed = false;
+
+      service.deleteScore('score-1').subscribe({ error: () => (failed = true) });
+      http
+        .expectOne((req) => req.url.endsWith('/api/v1/scores/score-1'))
+        .flush(null, { status: 404, statusText: 'Not Found' });
+
+      expect(failed).toBeFalse();
+      expect(service.entries().length).toBe(0);
+    });
+
+    /**
+     * The one case that must not be swallowed. A 403 is what the backend answers for
+     * somebody else's score — it still exists, and removing the row would tell the
+     * learner it had been deleted when nothing was.
+     */
+    it('keeps the score when the server refuses', () => {
+      loadOneScore('score-1');
+      const refused: number[] = [];
+
+      service.deleteScore('score-1').subscribe({
+        error: (error: HttpErrorResponse) => refused.push(error.status),
+      });
+      http
+        .expectOne((req) => req.url.endsWith('/api/v1/scores/score-1'))
+        .flush(null, { status: 403, statusText: 'Forbidden' });
+
+      expect(refused).toEqual([403]);
+      expect(service.entries().length).toBe(1);
+    });
+
+    it('keeps the score when the server fails', () => {
+      loadOneScore('score-1');
+      let failed = false;
+
+      service.deleteScore('score-1').subscribe({ error: () => (failed = true) });
+      http
+        .expectOne((req) => req.url.endsWith('/api/v1/scores/score-1'))
+        .flush(null, { status: 500, statusText: 'Server Error' });
+
+      expect(failed).toBeTrue();
+      expect(service.entries().length).toBe(1);
+    });
+  });
+
+  /**
+   * The notice is what the learner reads after something has already happened — a score
+   * deleted, or one that turned out to be gone. It replaces rather than queues, because
+   * two stacked messages about two different scores are worse than the latest alone.
+   */
+  describe('notice', () => {
+    it('starts with nothing to say', () => {
+      expect(service.notice()).toBeNull();
+    });
+
+    it('shows the most recent message only', () => {
+      service.announce('first');
+      service.announce('second');
+
+      expect(service.notice()).toBe('second');
+      service.dismissNotice();
+    });
+
+    it('can be dismissed', () => {
+      service.announce('something happened');
+      service.dismissNotice();
+
+      expect(service.notice()).toBeNull();
+    });
+
+    it('expires on its own', fakeAsync(() => {
+      service.announce('something happened');
+
+      tick(6_000);
+
+      expect(service.notice()).toBeNull();
+    }));
   });
 });
 

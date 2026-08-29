@@ -240,9 +240,14 @@ class ScoreDeletionIntegrationTest {
   }
 
   /**
-   * The four tables that reference a score. {@code workload} and {@code youtube_rank}
-   * survived every previous delete — they had no foreign key to cascade through until
-   * changeset 024, and nothing in the service deleted them by hand.
+   * The four tables that reference a score, all of them now cleaned up by the database.
+   *
+   * <p>{@code workload} and {@code youtube_rank} survived every previous delete — they
+   * had no foreign key to cascade through until changeset 024, and nothing in the service
+   * deleted them by hand. {@code user_play_count} had the opposite problem: a foreign key
+   * with no delete rule, which made deleting a played score fail until the service
+   * removed the counts itself. Changeset 026 gave it a cascade, and the service no longer
+   * special-cases it — so this assertion is now the only thing checking that.
    */
   @Test
   @DisplayName("every row referencing the score goes with it")
@@ -259,9 +264,7 @@ class ScoreDeletionIntegrationTest {
     assertThat(rowsFor("workload", "scoreid")).as("workload cascade").isZero();
     assertThat(rowsFor("youtube_rank", "score_id")).as("youtube_rank cascade").isZero();
     assertThat(rowsFor("score_progress", "score_id")).as("score_progress cascade").isZero();
-    assertThat(rowsFor("user_play_count", "score_id"))
-        .as("user_play_count, deleted by hand — its foreign key has no cascade")
-        .isZero();
+    assertThat(rowsFor("user_play_count", "score_id")).as("user_play_count cascade").isZero();
   }
 
   @Test
