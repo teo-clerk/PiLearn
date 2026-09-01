@@ -125,6 +125,11 @@ export class PracticeSessionViewComponent {
 
   /** Pitches the current step expects, filtered by the stage's hand mode. */
   readonly expectedNotes = computed<number[]>(() => {
+    // A rhythm stage highlights nothing: any key is the right key, and painting
+    // specific keys blue told the learner the exact opposite of the instruction on
+    // screen. The keys still sound and still flash on scored taps.
+    if (this.session.practiceMode() === 'RHYTHM') return [];
+
     const mode = this.session.handMode();
     if (mode === 'BOTH') return [...this.cursor.expectedPitches()];
     return this.cursor.expectedPitchesForHand(mode === 'RIGHT' ? 'RIGHT' : 'LEFT');
@@ -692,13 +697,18 @@ export class PracticeSessionViewComponent {
 
     const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
     const mode = this.session.handMode();
+    const isRhythm = this.session.practiceMode() === 'RHYTHM';
 
     let count = 0;
     for (const step of steps) {
-      count +=
+      const pitchesForHand =
         mode === 'BOTH'
           ? step.pitches.length
           : step.hands.filter((hand) => hand === mode).length;
+      // A rhythm stage owes one tap per onset, not one per pitch: a three-note chord
+      // is a single beat to tap, and counting it as three notes scored every rhythm
+      // attempt against notes the learner was told not to worry about.
+      count += isRhythm ? (pitchesForHand > 0 ? 1 : 0) : pitchesForHand;
     }
     return count;
   }

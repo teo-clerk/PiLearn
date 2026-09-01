@@ -37,13 +37,22 @@ export interface HudNote {
       <div class="hud__section">
         <span class="hud__label">Next</span>
         @if (targetNotes().length > 0) {
-          <span class="hud__notes">
-            @for (note of targetNotes(); track note.midi) {
-              <span class="note-chip" [class.note-chip--sharp]="isSharp(note.midi)">
-                {{ noteName(note.midi) }}
-              </span>
-            }
-          </span>
+          @if (anyKey()) {
+            <!-- A rhythm stage scores timing alone. Naming a pitch here told the
+                 learner the exact opposite of "any key counts"; the duration stays,
+                 because the beat's length is the one thing they are being asked for. -->
+            <span class="hud__notes">
+              <span class="note-chip note-chip--any">ANY KEY</span>
+            </span>
+          } @else {
+            <span class="hud__notes">
+              @for (note of targetNotes(); track note.midi) {
+                <span class="note-chip" [class.note-chip--sharp]="isSharp(note.midi)">
+                  {{ noteName(note.midi) }}
+                </span>
+              }
+            </span>
+          }
           @if (durationLabel(); as label) {
             <span class="hud__duration">{{ label }}</span>
           }
@@ -102,6 +111,13 @@ export interface HudNote {
         background: #2c3038; font-weight: 600; font-variant-numeric: tabular-nums;
       }
       .note-chip--sharp { background: #3a3f4a; }
+      /* Distinct from pitch chips and from the "expected" key blue — it names a rule,
+         not a key to find. */
+      .note-chip--any {
+        background: #1e3a5f;
+        letter-spacing: 0.04em;
+        font-size: 0.62rem;
+      }
 
       .pill {
         padding: 0.15rem 0.5rem; border-radius: 999px;
@@ -120,6 +136,8 @@ export interface HudNote {
 })
 export class NoteHudComponent {
   readonly targetNotes = input<readonly HudNote[]>([]);
+  /** True on a rhythm stage: show "ANY KEY" instead of pitches — pitch is not scored. */
+  readonly anyKey = input<boolean>(false);
   readonly lastVerdict = input<NoteVerdict | null>(null);
   /** Signed ms from the last note. Negative is early. */
   readonly lastDeviationMs = input<number>(0);

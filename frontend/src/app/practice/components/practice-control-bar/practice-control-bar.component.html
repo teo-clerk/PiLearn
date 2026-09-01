@@ -84,7 +84,7 @@
          "which exercise", and a learner glances at it between runs, not during. -->
     <div class="readouts">
       <span class="readout" [attr.data-band]="accuracyBand()" aria-live="polite">
-        <strong>{{ accuracyPercent() }}%</strong> accuracy
+        <strong>{{ accuracyLabel() }}</strong> accuracy
       </span>
       <span class="readout">{{ timingLabel() }}</span>
     </div>

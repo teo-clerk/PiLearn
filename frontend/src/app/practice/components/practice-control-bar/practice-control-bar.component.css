@@ -292,6 +292,8 @@
 .readout[data-band='good'] { color: var(--c-ok); }
 .readout[data-band='fair'] { color: var(--c-warn); }
 .readout[data-band='poor'] { color: #fca5a5; }
+/* Nothing scored yet: neutral, not judged. */
+.readout[data-band='idle'] { color: var(--c-dim); }
 
 /* ── Row 3: transport ─────────────────────────────────────────────────────── */
 

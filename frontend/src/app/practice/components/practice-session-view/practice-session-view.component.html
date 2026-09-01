@@ -63,6 +63,7 @@
         <div class="hud-anchor">
           <app-note-hud
             [targetNotes]="hudNotes()"
+            [anyKey]="isRhythmStage()"
             [lastVerdict]="lastVerdict()"
             [lastDeviationMs]="lastDeviationMs()"
           />

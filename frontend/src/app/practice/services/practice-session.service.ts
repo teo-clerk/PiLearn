@@ -274,12 +274,26 @@ export class PracticeSessionService {
     return total === 0 ? 0 : (this.stageIndexState() + 1) / total;
   });
 
-  /** Live accuracy during an attempt, for the HUD. */
-  readonly liveAccuracy = computed(() => {
+  /**
+   * Live accuracy during an attempt, for the HUD. Null until something is scored.
+   *
+   * Null, not 1: a header reading 100% while every tap was being declined told the
+   * learner things were fine as the score sat frozen — the display renders it as "—".
+   * EARLY and LATE earn half credit, matching their half points: they are the right
+   * action at nearly the right moment, and counting them as zero wedged the readout at
+   * 0% for a learner whose every tap was landing just outside the perfect window. The
+   * mastery criterion is unaffected — {@link finishAttempt} still counts CORRECT alone.
+   */
+  readonly liveAccuracy = computed<number | null>(() => {
     const notes = this.playedState();
-    if (notes.length === 0) return 1;
-    const correct = notes.filter((n) => n.verdict === 'CORRECT').length;
-    return correct / notes.length;
+    if (notes.length === 0) return null;
+    const credit = notes.reduce(
+      (sum, n) =>
+        sum +
+        (n.verdict === 'CORRECT' ? 1 : n.verdict === 'EARLY' || n.verdict === 'LATE' ? 0.5 : 0),
+      0,
+    );
+    return credit / notes.length;
   });
 
   /**

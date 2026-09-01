@@ -101,7 +101,11 @@ export class PracticeControlBarComponent {
   readonly progressPercent = computed(() =>
     Math.round(this.session.stageProgress() * 100),
   );
-  readonly accuracyPercent = computed(() => Math.round(this.session.liveAccuracy() * 100));
+  /** "—" until the first scored note: a percentage of nothing is not 100. */
+  readonly accuracyLabel = computed(() => {
+    const accuracy = this.session.liveAccuracy();
+    return accuracy === null ? '—' : `${Math.round(accuracy * 100)}%`;
+  });
 
   /**
    * Which bars the current exercise covers, in the numbering printed on the score.
@@ -128,10 +132,18 @@ export class PracticeControlBarComponent {
    * Accuracy colour band.
    *
    * Thresholds match the mastery criteria the roadmap actually uses, so green means
-   * "this run would pass", not an arbitrary aesthetic cutoff.
+   * "this run would pass", not an arbitrary aesthetic cutoff. A rhythm stage passes on
+   * timing alone (its `minPitchAccuracy` is 0), so it gets timing-quality bands — the
+   * pitch thresholds painted a passing rhythm run "poor".
    */
-  readonly accuracyBand = computed<'good' | 'fair' | 'poor'>(() => {
+  readonly accuracyBand = computed<'good' | 'fair' | 'poor' | 'idle'>(() => {
     const accuracy = this.session.liveAccuracy();
+    if (accuracy === null) return 'idle';
+    if (this.session.practiceMode() === 'RHYTHM') {
+      if (accuracy >= 0.8) return 'good';
+      if (accuracy >= 0.5) return 'fair';
+      return 'poor';
+    }
     if (accuracy >= 0.95) return 'good';
     if (accuracy >= 0.85) return 'fair';
     return 'poor';
