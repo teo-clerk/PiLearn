@@ -4,7 +4,18 @@ import { PlayerAudioService } from '../../desktop/service/player-audio.service';
 import type { Hand, TimelineStep } from '../../core/score/score-document.model';
 import { ScoreDocumentService } from '../../core/score/score-document.service';
 import { AlignmentCursorService } from './alignment-cursor.service';
+import { CountInStateService } from './count-in-state.service';
 import { PracticeSessionService } from './practice-session.service';
+
+/**
+ * How long after the count-in's own end the wall-clock fallback clears the flag.
+ *
+ * The real transition is a transport event at beat 1; this only matters when the
+ * transport never starts at all (a context stuck resuming, a start() that hung). Wide
+ * enough that it can never race the genuine flip, short enough that the learner is
+ * left with a live Stop button instead of a pinned "Counting in…".
+ */
+const COUNT_IN_WATCHDOG_MS = 2000;
 
 /** A scheduled beat, emitted so the header's metronome indicator can flash in time. */
 export interface BeatEvent {
@@ -34,6 +45,7 @@ export class PracticeAudioService {
   private readonly session = inject(PracticeSessionService);
   private readonly cursor = inject(AlignmentCursorService);
   private readonly scoreDocument = inject(ScoreDocumentService);
+  private readonly countInState = inject(CountInStateService);
 
   /**
    * Play the opposing hand during hands-separate stages.
@@ -60,7 +72,6 @@ export class PracticeAudioService {
 
   private readonly beatState = signal<BeatEvent | null>(null);
   private readonly isReadyState = signal(false);
-  private readonly isCountingInState = signal(false);
 
   /**
    * Whether the engine is demonstrating the chunk rather than accompanying an attempt.
@@ -87,7 +98,7 @@ export class PracticeAudioService {
   readonly metronomeVolume = this.metronomeVolumeState.asReadonly();
   readonly beat = this.beatState.asReadonly();
   readonly isReady = this.isReadyState.asReadonly();
-  readonly isCountingIn = this.isCountingInState.asReadonly();
+  readonly isCountingIn = this.countInState.countingIn;
   readonly audioBlocked = this.audioBlockedState.asReadonly();
   readonly isListening = this.isListeningState.asReadonly();
 
@@ -272,57 +283,65 @@ export class PracticeAudioService {
     this.stopInternal();
     this.onChunkEnd = onEnd;
 
-    const bpm = this.session.targetTempoBpm();
-    Tone.getTransport().bpm.value = bpm;
+    try {
+      const bpm = this.session.targetTempoBpm();
+      Tone.getTransport().bpm.value = bpm;
 
-    const startStep = this.cursor.stepIndexForMeasure(chunk.startMeasure);
-    const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
-    if (startStep < 0 || steps.length === 0) return;
+      const startStep = this.cursor.stepIndexForMeasure(chunk.startMeasure);
+      const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
+      if (startStep < 0 || steps.length === 0) return;
 
-    // The document's seconds are at the printed tempo. Practising at 60% means every
-    // offset stretches by the inverse ratio — computing this once here keeps the
-    // scaling out of every scheduling call below.
-    const scale = this.tempoScale();
-    const chunkStartSec = steps[0].start_sec;
-    const lastStep = steps[steps.length - 1];
-    const chunkEndSec =
-      (lastStep.start_sec - chunkStartSec + this.stepDurationSec(lastStep)) * scale;
+      // The document's seconds are at the printed tempo. Practising at 60% means every
+      // offset stretches by the inverse ratio — computing this once here keeps the
+      // scaling out of every scheduling call below.
+      const scale = this.tempoScale();
+      const chunkStartSec = steps[0].start_sec;
+      const lastStep = steps[steps.length - 1];
+      const chunkEndSec =
+        (lastStep.start_sec - chunkStartSec + this.stepDurationSec(lastStep)) * scale;
 
-    const countInSec = await this.runCountIn(bpm);
-    if (token !== this.startToken) return;
+      const countInSec = await this.runCountIn(bpm);
+      if (token !== this.startToken) return;
 
-    // Remember the mapping so input handlers can ask when a step is due on THIS clock.
-    this.chunkStartSec = chunkStartSec;
-    this.countInOffsetSec = countInSec;
-    this.transportScheduled = true;
+      // Remember the mapping so input handlers can ask when a step is due on THIS clock.
+      this.chunkStartSec = chunkStartSec;
+      this.countInOffsetSec = countInSec;
+      this.transportScheduled = true;
 
-    // Drive the cursor from the transport. Scheduling each step individually (rather
-    // than polling) keeps the cursor locked to the audio clock, which is what the
-    // learner actually hears.
-    this.scheduleCursor(steps, chunkStartSec, countInSec, scale);
+      // Drive the cursor from the transport. Scheduling each step individually (rather
+      // than polling) keeps the cursor locked to the audio clock, which is what the
+      // learner actually hears.
+      this.scheduleCursor(steps, chunkStartSec, countInSec, scale);
 
-    // No rhythm-stage exception any more. `guideHands()` is empty whenever the learner
-    // is playing both hands, which is every rhythm stage as generated — but a learner
-    // who has chosen to tap ONE hand's rhythm now hears the other, which is the whole
-    // reason to isolate a hand in the first place. Pitch is not scored here, so there is
-    // nothing to give away.
-    this.scheduleGuideTrack(chunk, chunkStartSec, countInSec, scale, this.guideHands());
-    this.audio.setMetronomeVolume(this.metronomeVolumeState());
-    this.startMetronome(bpm, countInSec);
-    // Also offset: `scheduleEnd` silences the synth, and firing a lookahead early clips
-    // the last note of every pass.
-    this.audio.scheduleEnd(
-      countInSec + chunkEndSec + this.lookAheadSec(),
-      () => this.handleChunkEnd(),
-    );
+      // No rhythm-stage exception any more. `guideHands()` is empty whenever the learner
+      // is playing both hands, which is every rhythm stage as generated — but a learner
+      // who has chosen to tap ONE hand's rhythm now hears the other, which is the whole
+      // reason to isolate a hand in the first place. Pitch is not scored here, so there is
+      // nothing to give away.
+      this.scheduleGuideTrack(chunk, chunkStartSec, countInSec, scale, this.guideHands());
+      this.audio.setMetronomeVolume(this.metronomeVolumeState());
+      this.startMetronome(bpm, countInSec);
+      // Also offset: `scheduleEnd` silences the synth, and firing a lookahead early clips
+      // the last note of every pass.
+      this.audio.scheduleEnd(
+        countInSec + chunkEndSec + this.lookAheadSec(),
+        () => this.handleChunkEnd(),
+      );
 
-    // Through the session, so the wait gate follows the cursor. A loop pass re-enters
-    // here without going through `startAttempt`, so this is a real rewind, not a
-    // redundant one — but it has to move both, not just the cursor.
-    this.session.rewindToChunkStart();
-    await this.audio.start();
+      // Through the session, so the wait gate follows the cursor. A loop pass re-enters
+      // here without going through `startAttempt`, so this is a real rewind, not a
+      // redundant one — but it has to move both, not just the cursor.
+      this.session.rewindToChunkStart();
+      await this.audio.start();
 
-    this.undoIfSuperseded(token);
+      this.undoIfSuperseded(token);
+    } catch (error) {
+      // A throw anywhere above must not leave half a chunk scheduled behind a live
+      // count-in flag — unless a successor already owns the timeline, in which case
+      // tearing it down here would stop the attempt the learner just started.
+      if (token === this.startToken) this.stopInternal();
+      throw error;
+    }
   }
 
   /**
@@ -463,41 +482,78 @@ export class PracticeAudioService {
    * Play the count-in and return the offset the music should start at.
    *
    * Returns 0 when count-in is disabled, so callers need no special case.
+   *
+   * The "counting in" flag comes down with the sound, not with a clock: the flip is a
+   * transport event at the count-in's last beat, deferred to `Tone.Draw` exactly like
+   * the metronome pulse. That ties the transition to what the learner hears, and
+   * `stopInternal`'s `clearSchedule` tears it down with everything else — a stop or a
+   * loop restart at any point leaves no stale flip behind. The previous wall-clock
+   * timer started when this method returned, seconds before the transport did, and a
+   * loop re-entry cancelled it without resetting the flag, pinning "Counting in…"
+   * forever.
    */
   private async runCountIn(bpm: number): Promise<number> {
     const bars = this.session.countInBars();
     if (bars === 0) return 0;
 
     const measure = this.activeMeasureSignature();
-    this.isCountingInState.set(true);
+    // A degenerate tempo poisons every scheduled time downstream (NaN offsets that
+    // Tone accepts silently and never fires). Falling back keeps the attempt alive.
+    const safeBpm = Number.isFinite(bpm) && bpm > 0 ? bpm : 60;
 
-    // `false`: the ongoing click belongs to startMetronome below, which reads THIS
-    // surface's metronome toggle. Letting startCountIn schedule one too gave two
-    // clicks out of phase, governed by unrelated legacy state.
-    const offset = this.audio.startCountIn(
-      bars,
-      { timeSignature: [measure.numerator, measure.denominator] } as never,
-      bpm,
-      false,
-    );
+    this.countInState.setCountingIn(true);
+    try {
+      // `false`: the ongoing click belongs to startMetronome below, which reads THIS
+      // surface's metronome toggle. Letting startCountIn schedule one too gave two
+      // clicks out of phase, governed by unrelated legacy state.
+      const offset = this.audio.startCountIn(
+        bars,
+        { timeSignature: [measure.numerator, measure.denominator] } as never,
+        safeBpm,
+        false,
+      );
 
-    // `startCountIn` returns the offset in seconds; clear the flag once it elapses so
-    // the UI can stop showing "counting in". Held so a stop can cancel it — an orphan
-    // timer fires during the next attempt and turns that count-in's indicator off.
-    const offsetSec = typeof offset === 'number' ? offset : 0;
-    this.clearCountInTimer();
-    this.countInTimer = setTimeout(() => {
-      this.countInTimer = null;
-      this.isCountingInState.set(false);
-    }, offsetSec * 1000);
-    return offsetSec;
+      const offsetSec =
+        typeof offset === 'number' && Number.isFinite(offset) && offset > 0 ? offset : 0;
+      if (offsetSec === 0) {
+        // Nothing was scheduled, so nothing will ever clear the flag.
+        this.countInState.setCountingIn(false);
+        return 0;
+      }
+
+      this.audio.schedule((time: number) => {
+        this.audio.scheduleDraw(() => {
+          this.clearCountInTimer();
+          this.countInState.setCountingIn(false);
+        }, time);
+      }, offsetSec);
+
+      // Watchdog only: the transport flip above is the real transition. This fires
+      // solely when the transport never ran at all (a context stuck resuming), so the
+      // learner is left with a live Stop button instead of a pinned label. Held so a
+      // stop can cancel it — an orphan would fire during the next attempt's count-in.
+      this.clearCountInTimer();
+      this.countInTimer = setTimeout(() => {
+        this.countInTimer = null;
+        this.countInState.setCountingIn(false);
+      }, offsetSec * 1000 + COUNT_IN_WATCHDOG_MS);
+      return offsetSec;
+    } catch (error) {
+      // Between "flag up" and "flip scheduled" nothing else can bring the flag down —
+      // a throw in that window used to strand "Counting in…" on screen for good.
+      this.countInState.setCountingIn(false);
+      throw error;
+    }
   }
 
   /**
    * Time signature of the chunk's first measure.
    *
    * Read from the ScoreDocument, not assumed: a 6/8 chunk counted in 4/4 gives the
-   * learner the wrong count-in and a metronome on the wrong pulse.
+   * learner the wrong count-in and a metronome on the wrong pulse. A degenerate
+   * signature (0 or NaN from a bad OMR read) also falls back — a zero denominator
+   * turns every count-in and metronome time into NaN, which Tone schedules silently
+   * and never fires.
    */
   private activeMeasureSignature(): { numerator: number; denominator: number } {
     const fallback = { numerator: 4, denominator: 4 };
@@ -508,7 +564,15 @@ export class PracticeAudioService {
       .measures()
       .find((m) => m.index === chunk.startMeasure);
 
-    return measure?.time_signature ?? fallback;
+    const signature = measure?.time_signature;
+    if (
+      !signature ||
+      !Number.isFinite(signature.numerator) || signature.numerator <= 0 ||
+      !Number.isFinite(signature.denominator) || signature.denominator <= 0
+    ) {
+      return fallback;
+    }
+    return signature;
   }
 
   /**
@@ -746,7 +810,7 @@ export class PracticeAudioService {
     // was the common way in: it re-enters `startChunk` without going through `stop()`.
     this.audio.rewind();
     this.clearCountInTimer();
-    this.isCountingInState.set(false);
+    this.countInState.setCountingIn(false);
   }
 
   private clearCountInTimer(): void {

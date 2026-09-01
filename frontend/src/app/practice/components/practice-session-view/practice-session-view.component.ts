@@ -444,7 +444,7 @@ export class PracticeSessionViewComponent {
     this.showSummary.set(false);
     // A click is a gesture; take it as permission, exactly as Play does.
     void this.audio.unlock();
-    void this.audio.startListening(() => undefined);
+    this.audio.startListening(() => undefined).catch(() => this.audio.stop());
   }
 
   stopListening(): void {
@@ -465,7 +465,13 @@ export class PracticeSessionViewComponent {
     void this.audio.unlock();
     this.session.startAttempt();
     this.midi.start();
-    void this.audio.startChunk(() => this.onChunkComplete());
+    this.audio.startChunk(() => this.onChunkComplete()).catch(() => {
+      // A failed start must not leave `isPlaying` true behind a dead Stop button —
+      // the audio service has already torn its own state down before rethrowing.
+      this.audio.stop();
+      this.midi.stop();
+      this.session.abandonAttempt();
+    });
   }
 
   /**

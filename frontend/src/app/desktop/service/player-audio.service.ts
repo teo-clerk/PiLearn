@@ -458,11 +458,17 @@ export class PlayerAudioService implements OnDestroy {
         await this.initSoundFont();
       }
 
+      // Bounded: without a user activation the browser leaves resume() pending
+      // forever, which pinned `startPromise` — and every start() for the life of the
+      // page awaited a promise that would never settle. Proceeding after the timeout
+      // starts the transport against a suspended context: silent, but recoverable by
+      // the next gesture, unlike the deadlock.
+      const resumeDeadline = new Promise<void>((resolve) => setTimeout(resolve, 3000));
       if (this.audioContext?.state === 'suspended') {
-        await this.audioContext.resume();
+        await Promise.race([this.audioContext.resume(), resumeDeadline]);
       }
 
-      await Tone.start();
+      await Promise.race([Tone.start(), resumeDeadline]);
       const transport = Tone.getTransport();
       if (transport.state !== 'started') {
         transport.start();
@@ -873,6 +879,11 @@ export class PlayerAudioService implements OnDestroy {
 
     const stepSeconds = measureDurationSeconds / beatsPerBar;
 
+    // A degenerate step (zero/NaN bpm or time signature) makes every scheduled time
+    // NaN — which Tone accepts silently and never fires, so the count-in "runs"
+    // without a single click and without ever ending. Refuse to schedule instead.
+    if (!Number.isFinite(stepSeconds) || stepSeconds <= 0) return 0;
+
     // Cache transport to avoid repeated accessor calls in loop
     const transport = Tone.getTransport();
 
@@ -885,7 +896,7 @@ export class PlayerAudioService implements OnDestroy {
       // from — and firing on arrival put every beat of it a lookahead early.
       transport.scheduleOnce((time: number) => {
         this.playMetronomeClickAt(i % beatsPerBar === 0, time);
-      }, `${i * stepSeconds}`);
+      }, i * stepSeconds);
     }
 
     offset = totalCountInBeats * stepSeconds;
