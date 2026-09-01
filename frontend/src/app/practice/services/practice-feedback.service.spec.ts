@@ -95,6 +95,51 @@ describe('PracticeFeedbackService', () => {
     expect(feedback.latest()?.id).not.toBe(first!);
   });
 
+  it('carries the measured deviation on a scored press', () => {
+    feedback.register(60, 'EARLY', [60], -240);
+
+    expect(feedback.latest()?.deviationMs).toBe(-240);
+    expect(feedback.latest()?.reason).toBeNull();
+  });
+
+  // ── Declined presses ───────────────────────────────────────────────────────
+
+  it('shows a declined press without scoring it', () => {
+    feedback.registerDiscard(60, 'EARLY', -3200, 'COUNT_IN');
+
+    const hit = feedback.latest();
+    expect(hit?.reason).toBe('COUNT_IN');
+    expect(hit?.points).toBe(0);
+    expect(hit?.deviationMs).toBe(-3200);
+    expect(feedback.score()).toBe(0);
+    // No key flash either: the press did nothing, and lighting the key would say otherwise.
+    expect(feedback.correctFlash()).toEqual([]);
+    expect(feedback.wrongFlash()).toEqual([]);
+  });
+
+  /**
+   * A tap along with the count-in is correct behaviour. Breaking a loop-pass streak
+   * for it would punish exactly the learner who is keeping time.
+   */
+  it('leaves the streak alone when a press is declined', () => {
+    feedback.register(60, 'CORRECT', [60]);
+    feedback.register(62, 'CORRECT', [62]);
+    expect(feedback.streak()).toBe(2);
+
+    feedback.registerDiscard(64, 'LATE', 900, 'OFF_BEAT');
+
+    expect(feedback.streak()).toBe(2);
+    expect(feedback.score()).toBe(200);
+  });
+
+  it('expires a declined press like any other toast', fakeAsync(() => {
+    feedback.registerDiscard(60, 'EARLY', null, 'DUPLICATE');
+    expect(feedback.latest()).not.toBeNull();
+
+    tick(800);
+    expect(feedback.latest()).toBeNull();
+  }));
+
   it('starts from zero again on reset', fakeAsync(() => {
     feedback.register(60, 'CORRECT', [60]);
     feedback.reset();

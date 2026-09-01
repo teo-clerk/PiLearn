@@ -10,6 +10,7 @@ import type {
   RoadmapStage,
 } from '../../core/score/score-document.model';
 import { AlignmentCursorService } from './alignment-cursor.service';
+import { CountInStateService } from './count-in-state.service';
 import { PracticeFeedbackService } from './practice-feedback.service';
 import { WaitGateService } from './wait-gate.service';
 
@@ -146,6 +147,8 @@ export class PracticeSessionService {
   private readonly cursor = inject(AlignmentCursorService);
   private readonly waitGate = inject(WaitGateService);
   private readonly feedback = inject(PracticeFeedbackService);
+  // The leaf state service, not `PracticeAudioService` — that injects this one back.
+  private readonly countInState = inject(CountInStateService);
 
   // ── Session ────────────────────────────────────────────────────────────────
   private readonly roadmapState = signal<Roadmap | null>(null);
@@ -571,6 +574,19 @@ export class PracticeSessionService {
    * running audio context.
    */
   recordNote(midi: number, atMs: number, expectedAtMs: number | null): NoteVerdict {
+    // A press while the count-in still sounds is declined, visibly. Everything here is
+    // measured against the chunk's first beat, seconds away — recording it would be
+    // nonsense, and dropping it without a word reads as a broken instrument. The last
+    // GOOD_WINDOW_MS before beat 1 falls through: anticipating the first beat is
+    // playing, not jumping the gun, and claimHit still allows it only once.
+    if (this.countInState.countingIn()) {
+      const beatOneDeviation = expectedAtMs === null ? null : atMs - expectedAtMs;
+      if (beatOneDeviation === null || beatOneDeviation < -GOOD_WINDOW_MS) {
+        this.feedback.registerDiscard(midi, 'EARLY', beatOneDeviation, 'COUNT_IN');
+        return 'EARLY';
+      }
+    }
+
     const expected = this.cursor.expectedPitches();
     const handFiltered = this.filterByHandMode(expected);
 
@@ -581,7 +597,15 @@ export class PracticeSessionService {
     // marking their key WRONG because it was not the notated pitch would contradict the
     // instruction on screen and teach them to distrust the feedback.
     if (this.practiceMode() === 'RHYTHM') {
-      deviation = expectedAtMs === null ? 0 : atMs - expectedAtMs;
+      // No due beat means nothing to measure a tap against — the transport is not
+      // laid out yet, or the chunk has run past its last step. Scoring it CORRECT by
+      // default handed out a free 100% for mashing keys in that window.
+      if (expectedAtMs === null) {
+        this.feedback.registerDiscard(midi, 'EARLY', null, 'COUNT_IN');
+        return 'EARLY';
+      }
+
+      deviation = atMs - expectedAtMs;
       const magnitude = Math.abs(deviation);
       verdict = magnitude <= this.perfectWindowMs()
         ? 'CORRECT'
@@ -589,10 +613,16 @@ export class PracticeSessionService {
 
       // Not a tap at this beat — see GOOD_WINDOW_MS. The verdict still goes back to the
       // caller, which has already sounded the key; it is only the record that declines it.
-      if (magnitude > GOOD_WINDOW_MS) return verdict;
+      if (magnitude > GOOD_WINDOW_MS) {
+        this.feedback.registerDiscard(midi, verdict, deviation, 'OFF_BEAT');
+        return verdict;
+      }
       // One scored tap per beat. A second press on the same beat cannot add points or
       // extend a streak, however many times the key is pressed.
-      if (expectedAtMs !== null && !this.claimHit(String(expectedAtMs))) return verdict;
+      if (!this.claimHit(String(expectedAtMs))) {
+        this.feedback.registerDiscard(midi, verdict, deviation, 'DUPLICATE');
+        return verdict;
+      }
 
       this.playedState.update((notes) => [
         ...notes,
@@ -601,7 +631,7 @@ export class PracticeSessionService {
       ]);
       // No expected pitches on a rhythm stage: any key is the right key, so naming
       // one would contradict what the screen just told the learner.
-      this.feedback.register(midi, verdict, []);
+      this.feedback.register(midi, verdict, [], deviation);
       // No cursor advance here: a rhythm stage runs a real transport, and that is
       // what moves the cursor. Advancing on the tap as well would step twice per beat.
       return verdict;
@@ -655,7 +685,12 @@ export class PracticeSessionService {
       // Raised here rather than in the three input handlers for the same reason
       // `advanceIfStepSatisfied` is: MIDI, QWERTY and the on-screen keyboard all funnel
       // through this method, and a copy in each is a copy that can be forgotten.
-      this.feedback.register(midi, verdict, handFiltered);
+      this.feedback.register(
+        midi,
+        verdict,
+        handFiltered,
+        this.scoresTiming(expectedAtMs) ? deviation : null,
+      );
     }
 
     this.advanceIfStepSatisfied(midi, atMs);

@@ -27,8 +27,19 @@ import {
            creation — would play once and never again. Tracking by id recreates the
            node per press, which is what makes every note animate. -->
       @for (hit of pending(); track hit.id) {
-        <div class="toast" [class.toast--wrong]="!hit.correct">
-          @if (hit.correct) {
+        <div
+          class="toast"
+          [class.toast--wrong]="!hit.correct && !hit.reason"
+          [class.toast--notice]="hit.reason !== null"
+        >
+          @if (hit.reason; as reason) {
+            <!-- A declined press. Amber, not red: the learner did nothing wrong —
+                 the moment did. Says why, so a dropped tap never reads as a broken key. -->
+            @if (reason === 'COUNT_IN') {
+              <span class="toast__mark">⏳</span>
+            }
+            <span class="toast__note">{{ noticeText(hit) }}</span>
+          } @else if (hit.correct) {
             <span class="toast__mark">✓</span>
             <span class="toast__points">+{{ hit.points }}</span>
             @if (hit.verdict !== 'CORRECT') {
@@ -95,6 +106,17 @@ import {
         border-color: #991b1b;
         background: #2a1214;
         color: #fca5a5;
+      }
+
+      .toast--notice {
+        border-color: #b45309;
+        background: #2a2114;
+        color: #fcd34d;
+      }
+
+      .toast--notice .toast__note {
+        font-weight: 600;
+        opacity: 1;
       }
 
       .toast__mark { font-size: 0.9375rem; }
@@ -165,4 +187,22 @@ export class HitFeedbackComponent {
     const hit = this.feedback.latest();
     return hit ? [hit] : [];
   });
+
+  /** What a declined press says. Names the reason, and the distance when one was measured. */
+  noticeText(hit: HitFeedback): string {
+    switch (hit.reason) {
+      case 'COUNT_IN':
+        return 'Wait for the count-in…';
+      case 'DUPLICATE':
+        return 'Already counted';
+      case 'OFF_BEAT': {
+        const direction = hit.verdict === 'EARLY' ? 'early' : 'late';
+        const distance =
+          hit.deviationMs === null ? '' : ` · ${Math.round(Math.abs(hit.deviationMs))} ms`;
+        return `Off the beat — ${direction}${distance}`;
+      }
+      default:
+        return '';
+    }
+  }
 }

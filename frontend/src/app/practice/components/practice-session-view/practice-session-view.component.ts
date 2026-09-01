@@ -216,8 +216,19 @@ export class PracticeSessionViewComponent {
       .map((midi) => ({ midi, durationBeats }));
   });
 
-  readonly lastVerdict = computed(() => this.midi.lastEvent()?.verdict ?? null);
-  readonly lastDeviationMs = computed(() => this.midi.lastEvent()?.deviationMs ?? 0);
+  /**
+   * The HUD pill's verdict, from the feedback service rather than the MIDI service:
+   * the feedback channel hears every input path, while `midi.lastEvent` is written
+   * only by hardware MIDI — on QWERTY and the on-screen keyboard the pill never
+   * rendered at all. Declines with their own toast (count-in, duplicate) stay off the
+   * pill; an off-beat press still shows, with its measured distance.
+   */
+  readonly lastVerdict = computed(() => {
+    const hit = this.feedback.latest();
+    if (!hit || hit.reason === 'COUNT_IN' || hit.reason === 'DUPLICATE') return null;
+    return hit.verdict;
+  });
+  readonly lastDeviationMs = computed(() => this.feedback.latest()?.deviationMs ?? 0);
 
   /**
    * Whether the browser is refusing to make sound.

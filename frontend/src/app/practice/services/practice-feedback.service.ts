@@ -16,6 +16,14 @@ const POINTS: Readonly<Record<NoteVerdict, number>> = {
   MISSED: 0,
 };
 
+/**
+ * Why a press was declined rather than scored.
+ *
+ * A declined tap must still say something on screen: the alternative — the key sounds,
+ * nothing else reacts — reads as a broken instrument, not as "not yet".
+ */
+export type DiscardReason = 'COUNT_IN' | 'OFF_BEAT' | 'DUPLICATE';
+
 /** One press, as the learner should see it. */
 export interface HitFeedback {
   /** Monotonic. Re-pressing the same key must restart the animation, so identity
@@ -29,6 +37,10 @@ export interface HitFeedback {
   /** What was expected instead — null unless the note was wrong. */
   readonly expectedName: string | null;
   readonly points: number;
+  /** Signed distance from the due beat, ms. Null when nothing was due to measure against. */
+  readonly deviationMs: number | null;
+  /** Set when the press was declined — it scored nothing and moved nothing. */
+  readonly reason: DiscardReason | null;
 }
 
 /**
@@ -75,8 +87,14 @@ export class PracticeFeedbackService {
    *
    * @param expectedPitches what the cursor was waiting for, used to name the note
    *   they should have played. Empty is fine — the badge then just says "wrong note".
+   * @param deviationMs how far from the due beat the press landed, when a beat was due.
    */
-  register(midi: number, verdict: NoteVerdict, expectedPitches: readonly number[]): void {
+  register(
+    midi: number,
+    verdict: NoteVerdict,
+    expectedPitches: readonly number[],
+    deviationMs: number | null = null,
+  ): void {
     // EARLY and LATE are right-note-wrong-moment. Painting them red would tell a
     // learner who found the correct key that they did not, which is the fastest way
     // to make them stop trusting the colour.
@@ -90,6 +108,8 @@ export class PracticeFeedbackService {
       playedName: midiToName(midi),
       expectedName: correct ? null : this.nearestExpectedName(midi, expectedPitches),
       points: POINTS[verdict],
+      deviationMs,
+      reason: null,
     };
 
     this.latestState.set(feedback);
@@ -106,6 +126,35 @@ export class PracticeFeedbackService {
     }
 
     this.flash(midi, correct);
+    this.expire(feedback.id);
+  }
+
+  /**
+   * Tell the learner a press was declined, and why.
+   *
+   * Scores nothing and leaves the streak alone: a tap along with the count-in is
+   * correct behaviour, and breaking a run for it would punish exactly the learner who
+   * is keeping time. Only the toast fires — no key flash, no points, no cursor effect.
+   */
+  registerDiscard(
+    midi: number,
+    verdict: NoteVerdict,
+    deviationMs: number | null,
+    reason: DiscardReason,
+  ): void {
+    const feedback: HitFeedback = {
+      id: this.nextId++,
+      midi,
+      verdict,
+      correct: false,
+      playedName: midiToName(midi),
+      expectedName: null,
+      points: 0,
+      deviationMs,
+      reason,
+    };
+
+    this.latestState.set(feedback);
     this.expire(feedback.id);
   }
 

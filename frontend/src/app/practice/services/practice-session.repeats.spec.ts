@@ -74,13 +74,16 @@ describe('PracticeSessionService repeated presses', () => {
 
   // ── Rhythm ─────────────────────────────────────────────────────────────────
 
-  it('scores one rhythm tap per beat, whatever key is pressed', () => {
+  it('scores one rhythm tap per beat, whatever key is pressed — and says so', () => {
     load('RHYTHM');
     session.startAttempt(0);
 
     expect(session.recordNote(60, 1000, 1000)).toBe('CORRECT');
-    // Still answered — the caller shows the verdict — but not counted again.
+    // Still answered — the caller shows the verdict — but not counted again, and the
+    // learner is told why instead of the press vanishing without a trace.
     expect(session.recordNote(64, 1050, 1000)).toBe('CORRECT');
+    expect(feedback.latest()?.reason).toBe('DUPLICATE');
+    expect(feedback.latest()?.points).toBe(0);
 
     expect(session.played().length).toBe(1);
     expect(feedback.score()).toBe(100);
@@ -92,13 +95,17 @@ describe('PracticeSessionService repeated presses', () => {
    * every press is measured against the chunk's first beat; recording one would spend
    * that beat before the music started and leave the learner's real first tap ignored.
    */
-  it('ignores a tap that is nowhere near the due beat', () => {
+  it('declines a tap that is nowhere near the due beat, and says so', () => {
     load('RHYTHM');
     session.startAttempt(0);
 
     expect(session.recordNote(60, 100, 1000)).toBe('EARLY');
     expect(session.played().length).toBe(0);
     expect(feedback.score()).toBe(0);
+    // Declined, not dropped: the toast names the reason with the measured distance.
+    expect(feedback.latest()?.reason).toBe('OFF_BEAT');
+    expect(feedback.latest()?.points).toBe(0);
+    expect(feedback.latest()?.deviationMs).toBe(-900);
 
     expect(session.recordNote(60, 1000, 1000)).toBe('CORRECT');
     expect(session.played().length).toBe(1);
