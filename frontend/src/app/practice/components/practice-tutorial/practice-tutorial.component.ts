@@ -105,6 +105,7 @@ const SLIDES: readonly Slide[] = [
     title: 'Reading the feedback',
     lede: 'The on-screen piano answers every key press immediately.',
     points: [
+      'Violet keys — where your hand starts. Shown until the run begins.',
       'Blue key — this is the note the app is waiting for.',
       'Green flash — correct. You will also see a green tick float up.',
       'Red flash — wrong note. A badge names the note it expected.',

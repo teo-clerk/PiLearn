@@ -39,6 +39,12 @@ import { HitFeedbackComponent } from '../hit-feedback/hit-feedback.component';
 import { PracticeTutorialComponent } from '../practice-tutorial/practice-tutorial.component';
 import { VirtualKeyboardComponent } from '../virtual-keyboard/virtual-keyboard.component';
 import { midiToName } from '../virtual-keyboard/keyboard-geometry';
+import {
+  EMPTY_HOME_POSITION,
+  type HomePosition,
+  homePositionFor,
+  homePositionHint,
+} from '../../services/hand-position';
 
 /**
  * The practice surface.
@@ -307,6 +313,11 @@ export class PracticeSessionViewComponent {
     for (const midi of this.expectedNotes()) {
       labels.set(midi, midiToName(midi));
     }
+    // The key each hand starts on, named the same way, while the position is shown.
+    for (const hand of [this.homePosition().left, this.homePosition().right]) {
+      const start = hand?.firstPitches[0];
+      if (start !== undefined) labels.set(start, midiToName(start));
+    }
     return labels;
   });
 
@@ -325,6 +336,51 @@ export class PracticeSessionViewComponent {
         : 'Play the highlighted note — take as long as you need.';
     }
     return '';
+  });
+
+  // ── Starting position ──────────────────────────────────────────────────────
+
+  /**
+   * Whether to show where the hands go.
+   *
+   * While idle and through the count-in: the moments a learner is looking at the keys
+   * and wondering. Gone the instant the run is on — in FLOW the first bar takes over,
+   * in WAIT the gate arms and the blue expected key says the rest — and never during a
+   * demonstration, which is the app playing, not them.
+   */
+  readonly showHomePosition = computed(
+    () => !this.isListening() && (!this.isPlaying() || this.isCountingIn()),
+  );
+
+  readonly homePosition = computed<HomePosition>(() => {
+    if (!this.showHomePosition()) return EMPTY_HOME_POSITION;
+    const chunk = this.session.currentChunk();
+    if (!chunk) return EMPTY_HOME_POSITION;
+    return homePositionFor(
+      this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure),
+      this.session.handMode(),
+      this.session.practiceMode(),
+    );
+  });
+
+  /** Every key inside each hand's starting zone, for the keyboard to tint. */
+  readonly homeKeys = computed<number[]>(() => {
+    const keys: number[] = [];
+    for (const hand of [this.homePosition().left, this.homePosition().right]) {
+      if (!hand) continue;
+      for (let midi = hand.lowest; midi <= hand.highest; midi++) keys.push(midi);
+    }
+    return keys;
+  });
+
+  /**
+   * The strip's guidance line: where to put the hands until the run is on, then
+   * whatever the mode has to say. The two never compete for the line — the mode hint is
+   * empty before Play in every mode, which is exactly when the position is shown.
+   */
+  readonly stripHint = computed(() => {
+    const home = this.homePosition();
+    return home.left || home.right ? homePositionHint(home) : this.modeHint();
   });
 
   constructor() {

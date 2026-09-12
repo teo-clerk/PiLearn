@@ -16,7 +16,7 @@ import {
 } from './keyboard-geometry';
 
 /** Visual state of a key, in precedence order (highest wins). */
-export type KeyState = 'error' | 'correct' | 'active' | 'expected' | 'idle';
+export type KeyState = 'error' | 'correct' | 'active' | 'expected' | 'home' | 'idle';
 
 export interface KeyPressEvent {
   midi: number;
@@ -142,6 +142,15 @@ export interface KeyPressEvent {
         fill: #2d4a6b;
       }
 
+      /* Where the hand starts, shown before a run. Paler than "expected" and off its
+         hue entirely, so it never reads as the note to play now, nor as a verdict. */
+      .key--home.key--white {
+        fill: #ede9fe;
+      }
+      .key--home.key--black {
+        fill: #4c3d8f;
+      }
+
       .key--active.key--white {
         fill: #ffe600;
       }
@@ -245,6 +254,8 @@ export class VirtualKeyboardComponent {
   readonly errorNotes = input<readonly number[]>([]);
   /** Keys just played correctly. Transient: the host clears these after a beat. */
   readonly correctNotes = input<readonly number[]>([]);
+  /** Keys under the hand's starting position, shown before a run begins. */
+  readonly homeNotes = input<readonly number[]>([]);
 
   /** Whether clicking or keyboard-focusing a key emits events. */
   readonly interactive = input<boolean>(true);
@@ -294,6 +305,7 @@ export class VirtualKeyboardComponent {
   private readonly expectedSet = computed(() => new Set(this.expectedNotes()));
   private readonly errorSet = computed(() => new Set(this.errorNotes()));
   private readonly correctSet = computed(() => new Set(this.correctNotes()));
+  private readonly homeSet = computed(() => new Set(this.homeNotes()));
 
   readonly layout = computed(() =>
     // Fixed white-key width in viewBox units; the SVG scales it to the host width, so
@@ -320,6 +332,8 @@ export class VirtualKeyboardComponent {
     if (this.correctSet().has(midi)) return 'correct';
     if (this.activeSet().has(midi)) return 'active';
     if (this.expectedSet().has(midi)) return 'expected';
+    // Below "expected": once the run wants a key, that outranks where the hand rested.
+    if (this.homeSet().has(midi)) return 'home';
     return 'idle';
   }
 
@@ -336,8 +350,9 @@ export class VirtualKeyboardComponent {
 
   labelFor(key: KeyLayout): string {
     const state = this.stateFor(key.midi);
-    const suffix =
-      state === 'idle' ? '' : `, ${state === 'active' ? 'pressed' : state}`;
+    const described =
+      state === 'active' ? 'pressed' : state === 'home' ? 'starting position' : state;
+    const suffix = state === 'idle' ? '' : `, ${described}`;
 
     return `${key.name}${suffix}`;
   }

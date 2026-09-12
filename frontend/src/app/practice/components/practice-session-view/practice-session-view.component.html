@@ -32,7 +32,7 @@
     <!-- What this exercise is asking for right now. Reads as the bar's bottom edge. -->
     <app-stage-strip
       [label]="stageLabel()"
-      [hint]="modeHint()"
+      [hint]="stripHint()"
       [waiting]="isWaitingForLearner()"
     />
 
@@ -86,6 +86,7 @@
           [expectedNotes]="expectedNotes()"
           [errorNotes]="errorNotes()"
           [correctNotes]="correctNotes()"
+          [homeNotes]="homeKeys()"
           [keyHeight]="110"
           [keyHints]="keyHints()"
           [showKeyHints]="showKeyHints()"

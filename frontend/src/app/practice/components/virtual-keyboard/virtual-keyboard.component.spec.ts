@@ -101,3 +101,68 @@ describe('VirtualKeyboardComponent pointers', () => {
     expect(up).toEqual([]);
   });
 });
+
+/**
+ * What a key's colour means, and which meaning wins.
+ *
+ * The starting position sits at the bottom of the ladder: it is advice for before the
+ * run, and the moment the run wants a key — or the learner presses one, or a verdict
+ * lands — that must be what the learner sees.
+ */
+describe('VirtualKeyboardComponent key states', () => {
+  let fixture: ComponentFixture<VirtualKeyboardComponent>;
+  let keyboard: VirtualKeyboardComponent;
+
+  function set(name: string, value: readonly number[]): void {
+    fixture.componentRef.setInput(name, value);
+    fixture.detectChanges();
+  }
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ imports: [VirtualKeyboardComponent] });
+    fixture = TestBed.createComponent(VirtualKeyboardComponent);
+    keyboard = fixture.componentInstance;
+    fixture.detectChanges();
+  });
+
+  it('shows the keys under the starting position as home', () => {
+    set('homeNotes', [60, 62]);
+
+    expect(keyboard.stateFor(60)).toBe('home');
+    expect(keyboard.stateFor(62)).toBe('home');
+    expect(keyboard.stateFor(64)).toBe('idle');
+  });
+
+  it('lets the note to play now outrank the starting position', () => {
+    set('homeNotes', [60]);
+    set('expectedNotes', [60]);
+
+    expect(keyboard.stateFor(60)).toBe('expected');
+  });
+
+  it('never lets the starting position outrank a press or a verdict', () => {
+    set('homeNotes', [60, 62, 64]);
+    set('activeMidiNotes', [60]);
+    set('correctNotes', [62]);
+    set('errorNotes', [64]);
+
+    expect(keyboard.stateFor(60)).toBe('active');
+    expect(keyboard.stateFor(62)).toBe('correct');
+    expect(keyboard.stateFor(64)).toBe('error');
+  });
+
+  it('names the starting position to assistive technology', () => {
+    set('homeNotes', [60]);
+    const key = keyboard.layout().keys.find((candidate) => candidate.midi === 60);
+    if (!key) throw new Error('no key for C4');
+
+    expect(keyboard.labelFor(key)).toBe('C4, starting position');
+  });
+
+  it('paints the starting position with its own class', () => {
+    set('homeNotes', [60]);
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelectorAll('rect.key--home').length).toBe(1);
+  });
+});
