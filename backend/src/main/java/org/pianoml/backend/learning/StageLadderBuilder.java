@@ -63,6 +63,7 @@ public class StageLadderBuilder {
         ordinal, "BOTH", rung(targetTempo, 0.50), StageMode.RHYTHM,
         true, false, false,
         "Tap the rhythm — any key",
+        "Tap any key on each beat — the app listens for timing only.",
         // Pitch accuracy is meaningless here, so the bar is timing alone. Generous:
         // this is the learner's first contact with these bars.
         new MasteryCriterion(0.0, 250, 1, 99),
@@ -94,6 +95,10 @@ public class StageLadderBuilder {
           ordinal++, "BOTH", bpm, StageMode.FLOW,
           true, level.needsNoteNames() && !isFinal, false,
           "Whole piece at " + Math.round(fraction * 100) + "%",
+          isFinal
+              ? "Play the whole piece at full tempo."
+              : "Play the whole piece through with the click at "
+                  + Math.round(fraction * 100) + "% of the target.",
           isFinal ? criterion(0.95, 100, 2) : criterion(0.90, 140, 1),
           estimateMinutes(unit.measureCount(), 1)));
     }
@@ -125,6 +130,7 @@ public class StageLadderBuilder {
             ordinal++, hand, startTempo, StageMode.WAIT,
             false, labels, false,
             (hand.equals("RIGHT") ? "Right" : "Left") + " hand — no rush",
+            "Play the " + handWord(hand) + "-hand notes one at a time; the app waits for each.",
             criterion(0.95, 0, level == SkillLevel.BEGINNER_0 ? 1 : 2),
             estimateMinutes(measures, 2)));
       }
@@ -135,6 +141,7 @@ public class StageLadderBuilder {
         ordinal++, "BOTH", startTempo, StageMode.WAIT,
         false, labels, false,
         "Both hands — no rush",
+        "Play both hands together; the app waits for each note.",
         criterion(0.95, 0, level == SkillLevel.BEGINNER_0 ? 1 : 2),
         estimateMinutes(measures, 2)));
 
@@ -146,6 +153,8 @@ public class StageLadderBuilder {
             ordinal++, hand, rung(targetTempo, 0.40), StageMode.FLOW,
             true, labels, true,
             (hand.equals("RIGHT") ? "Right" : "Left") + " hand with accompaniment",
+            "Play the " + handWord(hand) + " hand in time; the app plays the "
+                + otherHandWord(hand) + ".",
             criterion(0.90, 160, 1),
             estimateMinutes(measures, 1)));
       }
@@ -193,6 +202,10 @@ public class StageLadderBuilder {
             ordinal++, "BOTH", bpm, StageMode.FLOW,
             true, labels && !isFinal, false,
             "Up to " + Math.round(fraction * 100) + "%",
+            isFinal
+                ? "Play both hands at full tempo."
+                : "Play both hands in time with the click at "
+                    + Math.round(fraction * 100) + "% of the target tempo.",
             isFinal ? criterion(0.95, 100, 1) : criterion(0.90, 140, 1),
             estimateMinutes(measures, 1)));
       }
@@ -203,6 +216,7 @@ public class StageLadderBuilder {
     stages.add(new RoadmapStage(
         ordinal++, "BOTH", startTempo, StageMode.FLOW,
         true, labels, false, "In time",
+        "Play both hands in time with the click at the starting tempo.",
         criterion(0.92, 120, 3), estimateMinutes(measures, 3)));
 
     int current = startTempo;
@@ -214,6 +228,9 @@ public class StageLadderBuilder {
           ordinal++, "BOTH", capped, StageMode.FLOW,
           true, false, false,
           isFinal ? "Full tempo" : capped + " bpm",
+          isFinal
+              ? "Play both hands at full tempo."
+              : "Play both hands in time with the click at " + capped + " bpm.",
           isFinal ? criterion(0.95, 80, 1) : criterion(0.90, 100, 1),
           estimateMinutes(measures, 1)));
       if (isFinal) break;
@@ -223,6 +240,15 @@ public class StageLadderBuilder {
 
   private MasteryCriterion criterion(double accuracy, int maxRmsMs, int cleanRuns) {
     return new MasteryCriterion(accuracy, maxRmsMs, cleanRuns, 2);
+  }
+
+  /** The hand as the goal sentence names it. */
+  private static String handWord(String hand) {
+    return hand.equals("RIGHT") ? "right" : "left";
+  }
+
+  private static String otherHandWord(String hand) {
+    return hand.equals("RIGHT") ? "left" : "right";
   }
 
   private int rung(double targetTempo, double fraction) {

@@ -22,7 +22,13 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 export class StageStripComponent {
   /** e.g. "RIGHT · 70 bpm". */
   readonly label = input<string>('');
-  /** A line of guidance for whatever mode is running. Empty in plain playback. */
+  /**
+   * What the stage asks and what clears it, e.g. "Play the right hand in time; the app
+   * plays the left. 2 clean runs at 60 bpm clear this stage." Always shown: a stage
+   * whose name is all a learner gets is a stage they have to guess at.
+   */
+  readonly goal = input<string>('');
+  /** A line of guidance for whatever is happening right now. Empty in plain playback. */
   readonly hint = input<string>('');
   /** True while the transport is holding for the learner rather than running. */
   readonly waiting = input<boolean>(false);

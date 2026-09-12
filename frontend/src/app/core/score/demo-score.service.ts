@@ -96,6 +96,7 @@ export class DemoScoreService {
         accuracy: number,
         rms: number,
         runs: number,
+        goal: string,
         label = '',
       ): RoadmapStage => ({
         ordinal: ordinal++,
@@ -108,6 +109,8 @@ export class DemoScoreService {
         showNoteNames: false,
         guideOpposingHand: false,
         label: label || `${handMode} · ${tempoBpm} bpm`,
+        // The same sentences `StageLadderBuilder` emits for these stages.
+        goal,
         criterion: {
           minPitchAccuracy: accuracy,
           maxTimingRmsMs: rms,
@@ -117,10 +120,14 @@ export class DemoScoreService {
         estimatedMinutes: Math.max(2, Math.ceil((chunk.measure_count * 4 * runs * 2.5) / 60)),
       });
 
-      stages.push(stage('RIGHT', startTempo, 'WAIT', 0.95, 0, 2));
-      stages.push(stage('LEFT', startTempo, 'WAIT', 0.95, 0, 2));
-      stages.push(stage('BOTH', startTempo, 'WAIT', 0.95, 0, 2));
-      stages.push(stage('BOTH', startTempo, 'FLOW', 0.92, 120, 3));
+      stages.push(stage('RIGHT', startTempo, 'WAIT', 0.95, 0, 2,
+        'Play the right-hand notes one at a time; the app waits for each.'));
+      stages.push(stage('LEFT', startTempo, 'WAIT', 0.95, 0, 2,
+        'Play the left-hand notes one at a time; the app waits for each.'));
+      stages.push(stage('BOTH', startTempo, 'WAIT', 0.95, 0, 2,
+        'Play both hands together; the app waits for each note.'));
+      stages.push(stage('BOTH', startTempo, 'FLOW', 0.92, 120, 3,
+        'Play both hands in time with the click at the starting tempo.'));
 
       let rung = startTempo;
       const target = this.toGrid(targetTempo);
@@ -129,7 +136,10 @@ export class DemoScoreService {
         const capped = Math.min(rung, target);
         const isFinal = capped >= target;
         stages.push(
-          stage('BOTH', capped, 'FLOW', isFinal ? 0.95 : 0.9, isFinal ? 80 : 100, 1),
+          stage('BOTH', capped, 'FLOW', isFinal ? 0.95 : 0.9, isFinal ? 80 : 100, 1,
+            isFinal
+              ? 'Play both hands at full tempo.'
+              : `Play both hands in time with the click at ${capped} bpm.`),
         );
         if (isFinal) break;
       }

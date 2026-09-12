@@ -255,6 +255,38 @@ class StageLadderBuilderTest {
     }
   }
 
+  /**
+   * The label says what a stage is called; the goal says what to do. A learner shown
+   * "Right hand with accompaniment" and nothing else did not know that the app would be
+   * playing the left hand, or that they were not meant to.
+   */
+  @Test
+  @DisplayName("every stage says what to do and what the app does meanwhile")
+  void everyStageHasAGoal() {
+    var assembly = new PracticeUnit(0, 0, 7, 4.0, "Whole piece", PracticeUnit.Kind.ASSEMBLY);
+    for (SkillLevel level : SkillLevel.values()) {
+      for (PracticeUnit unit : List.of(drill(), assembly)) {
+        assertThat(ladder(level, unit))
+            .as("%s %s", level, unit.kind())
+            .allSatisfy(s -> {
+              assertThat(s.goal()).isNotBlank();
+              assertThat(s.goal()).isNotEqualTo(s.label());
+            });
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("an accompaniment stage says which hand the app plays")
+  void accompanimentStageNamesTheOtherHand() {
+    var right = ladder(SkillLevel.BEGINNER_0, drill()).stream()
+        .filter(s -> s.guideOpposingHand() && "RIGHT".equals(s.handMode()))
+        .findFirst()
+        .orElseThrow();
+
+    assertThat(right.goal()).contains("right hand").contains("the app plays the left");
+  }
+
   private int indexOfFirstBothHandsFlow(List<RoadmapStage> stages) {
     for (int i = 0; i < stages.size(); i++) {
       if (StageMode.FLOW.equals(stages.get(i).mode())

@@ -37,9 +37,12 @@ const PHASE_EXPLAINERS: Readonly<Record<StagePhase, { title: string; body: strin
   },
   HANDS_SEPARATE: {
     title: 'Hands separate',
+    // Whether the app plays the other hand depends on the stage, not the phase — a
+    // "no rush" stage is silent, an "accompaniment" stage is not. The stage's own goal
+    // line says which; this stays true for both.
     body:
-      'Focus on one hand while the app plays the other. Get the fingering and shape ' +
-      'secure at a relaxed tempo — speed comes later, and comes easily once this is solid.',
+      'Focus on one hand at a time. Get the fingering and shape secure at a relaxed ' +
+      'tempo — speed comes later, and comes easily once this is solid.',
     goal: 'Two clean runs with this hand alone.',
   },
   CHUNK_DRILL: {
@@ -140,8 +143,10 @@ const SLIDES: readonly Slide[] = [
 export class PracticeTutorialComponent {
   /** The phase the learner is on, so the panel opens on what they are doing now. */
   readonly phase = input.required<StagePhase>();
-  /** Clean runs still required, so the goal line reflects actual progress. */
-  readonly runsRemaining = input<number>(0);
+  /** What this particular stage asks, from the ladder that built it. */
+  readonly stageGoal = input<string>('');
+  /** What clears the stage as of now — the same line the strip shows, so they agree. */
+  readonly criterionLine = input<string>('');
 
   readonly close = output<void>();
 
@@ -154,18 +159,15 @@ export class PracticeTutorialComponent {
 
   readonly explainer = computed(() => PHASE_EXPLAINERS[this.phase()]);
 
-  /**
-   * The goal, adjusted for progress.
-   *
-   * "Two clean runs" is discouraging when one is already done; showing what remains is
-   * both more accurate and more motivating.
-   */
-  readonly criterionText = computed(() => {
-    const remaining = this.runsRemaining();
-    if (remaining <= 0) return this.explainer().goal;
-    if (remaining === 1) return 'One more clean run.';
-    return `${remaining} more clean runs.`;
+  /** The stage's own instruction first, then why this phase exists. */
+  readonly body = computed(() => {
+    const goal = this.stageGoal();
+    const body = this.explainer().body;
+    return goal ? `${goal} ${body}` : body;
   });
+
+  /** The live criterion when the host supplies it; the phase's generic goal otherwise. */
+  readonly criterionText = computed(() => this.criterionLine() || this.explainer().goal);
 
   next(): void {
     if (!this.isLast()) this.index.update((i) => i + 1);

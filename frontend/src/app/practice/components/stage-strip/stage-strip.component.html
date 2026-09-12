@@ -1,7 +1,10 @@
-@if (label() || hint()) {
+@if (label() || goal() || hint()) {
   <div class="stage-strip" [class.stage-strip--waiting]="waiting()">
     @if (label(); as text) {
       <span class="stage-strip__label">{{ text }}</span>
+    }
+    @if (goal(); as text) {
+      <span class="stage-strip__goal">{{ text }}</span>
     }
     @if (hint(); as text) {
       <span class="stage-strip__hint">{{ text }}</span>

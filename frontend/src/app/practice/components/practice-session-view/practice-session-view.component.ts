@@ -45,6 +45,7 @@ import {
   homePositionFor,
   homePositionHint,
 } from '../../services/hand-position';
+import { stageCriterionText } from '../../services/stage-copy';
 
 /**
  * The practice surface.
@@ -323,6 +324,31 @@ export class PracticeSessionViewComponent {
 
   /** What this stage asks for, in the learner's words. */
   readonly stageLabel = computed(() => this.session.currentStage()?.stage.label ?? '');
+
+  /** What to do and what the app does meanwhile, from the ladder that built the stage. */
+  readonly stageGoalText = computed(() => this.session.currentStage()?.stage.goal ?? '');
+
+  /** What clears the stage, as of now: runs still owed, at the tempo in force. */
+  readonly criterionLine = computed(() => {
+    const criterion = this.session.criterion();
+    if (!criterion) return '';
+    return stageCriterionText(
+      criterion,
+      this.runsRemaining(),
+      this.practiceMode(),
+      this.session.targetTempoBpm(),
+    );
+  });
+
+  /**
+   * The strip's standing line: goal, then criterion.
+   *
+   * A stage called "Right hand with accompaniment" and nothing else told the learner
+   * neither that the app would play the left hand nor that they were not meant to.
+   */
+  readonly stageGoalLine = computed(() =>
+    `${this.stageGoalText()} ${this.criterionLine()}`.trim(),
+  );
 
   /** A line of guidance for whatever mode is running. */
   readonly modeHint = computed(() => {

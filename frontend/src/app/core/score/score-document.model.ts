@@ -311,6 +311,12 @@ export interface RoadmapStage {
   guideOpposingHand: boolean;
   /** What the learner is being asked to do, in their words. */
   label: string;
+  /**
+   * One sentence on what to do and what the app does meanwhile, e.g. "Play the right
+   * hand in time; the app plays the left." Comes from the ladder that generated the
+   * stage, which is the only thing that knows why the stage exists.
+   */
+  goal: string;
   criterion: MasteryCriterion;
   estimatedMinutes: number;
 }
