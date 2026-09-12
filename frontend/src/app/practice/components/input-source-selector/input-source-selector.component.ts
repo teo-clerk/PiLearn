@@ -178,6 +178,8 @@ export class InputSourceSelectorComponent {
   readonly midiAvailable = input<boolean>(false);
   /** False on Firefox and Safari, which do not implement WebMIDI at all. */
   readonly midiSupported = input<boolean>(true);
+  /** True when the visitor has blocked MIDI for this site — a setting, not a cable. */
+  readonly midiBlocked = input<boolean>(false);
   readonly octave = input<number>(4);
 
   readonly select = output<InputSource>();
@@ -193,6 +195,7 @@ export class InputSourceSelectorComponent {
   hintFor(option: SourceOption): string {
     if (option.source !== 'MIDI') return option.hint;
     if (!this.midiSupported()) return 'Not supported in this browser';
+    if (this.midiBlocked()) return 'Blocked in browser site settings';
     return this.midiAvailable() ? 'Connected' : 'No device detected';
   }
 
@@ -200,8 +203,12 @@ export class InputSourceSelectorComponent {
     if (option.source === 'MIDI' && !this.midiSupported()) {
       return 'WebMIDI is only available in Chromium-based browsers';
     }
+    if (option.source === 'MIDI' && this.midiBlocked()) {
+      return 'Allow MIDI for this site (address-bar icon → Site settings → MIDI), then reload';
+    }
     if (option.source === 'MIDI' && !this.midiAvailable()) {
-      return 'Connect a MIDI keyboard, then reload';
+      // No reload: the port list is watched, so the option unlocks on its own.
+      return 'Connect a MIDI keyboard and switch it on — it will appear here';
     }
     return `${option.label} — ${option.hint}`;
   }

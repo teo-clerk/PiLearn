@@ -20,6 +20,7 @@
       [active]="inputSource()"
       [midiAvailable]="midiAvailable()"
       [midiSupported]="midiSupported()"
+      [midiBlocked]="midiBlocked()"
       [octave]="qwertyOctave()"
       (select)="selectInput.emit($event)"
       (octaveUp)="octaveUp.emit()"

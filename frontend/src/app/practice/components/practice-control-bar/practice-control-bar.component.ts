@@ -49,6 +49,7 @@ export class PracticeControlBarComponent {
   readonly qwertyOctave = input<number>(4);
   readonly midiAvailable = input<boolean>(false);
   readonly midiSupported = input<boolean>(false);
+  readonly midiBlocked = input<boolean>(false);
   readonly isGuest = input<boolean>(false);
 
   // ── Actions the host owns ──────────────────────────────────────────────────

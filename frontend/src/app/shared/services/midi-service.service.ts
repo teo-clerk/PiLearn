@@ -1,6 +1,16 @@
-import { Injectable, signal, PLATFORM_ID, inject } from '@angular/core';
+import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { Subject } from 'rxjs';
 import type { MidiEvent, MidiStateEvent } from '../model/webmidi';
+
+/**
+ * Where the browser stands on handing us the hardware.
+ *
+ * `denied` is kept apart from "no device" because from the outside they look the same
+ * — a greyed-out MIDI option — and call for opposite fixes: one is a cable, the other
+ * is a site setting.
+ */
+export type MidiAccessState = 'idle' | 'requesting' | 'granted' | 'denied' | 'unsupported';
 
 @Injectable({
   providedIn: 'root'
@@ -14,18 +24,51 @@ export class MidiServiceService {
 
   enabledInputDevices: Map<string, MIDIInput> = new Map()
   enabledOutputDevices: Map<string, MIDIOutput> = new Map()
-  availableInputs: MIDIInput[] = []
-  availableOutputs: MIDIOutput[] = []
   octave = 4
   noteChannel = 144;
   drumChannel = 153;
   pressedNotes = new Map<number, { time: number; vel: number }>()
-  // biome-ignore lint/complexity/noBannedTypes: <explanation>
-  private midiSetupRetries = 0
-  private readonly maxRetries = 3
+
+  /**
+   * The one `MIDIAccess` for the lifetime of the page.
+   *
+   * Requested once and kept. `statechange` only reaches an access object that is still
+   * referenced; enumerating the ports and dropping it — the previous approach — is why
+   * a keyboard plugged in after page load went unnoticed until a reload.
+   */
+  private access: MIDIAccess | null = null;
+  private accessRequest: Promise<MIDIAccess | null> | null = null;
+  private readonly accessState = signal<MidiAccessState>('idle');
+  private readonly connectedInputsState = signal<readonly MIDIInput[]>([]);
+  private readonly connectedOutputsState = signal<readonly MIDIOutput[]>([]);
+
+  readonly midiAccessState = this.accessState.asReadonly();
+  /**
+   * Instruments currently plugged in.
+   *
+   * Connected ports minus ALSA's virtual "Midi Through" port, which is present on
+   * every Linux box with `snd-seq-dummy` loaded and would otherwise report a keyboard
+   * on machines that have none.
+   */
+  readonly connectedInputs = this.connectedInputsState.asReadonly();
+  readonly connectedOutputs = this.connectedOutputsState.asReadonly();
+  readonly hasConnectedInput = computed(() => this.connectedInputsState().length > 0);
 
   // Signal pour émettre les événements MIDI
   public midiEvent = signal<MidiStateEvent | null>(null)
+
+  /**
+   * Every note-on and note-off, delivered synchronously and exactly once.
+   *
+   * The signal above is state — "the most recent event" — and a consumer that reacts
+   * to it through `effect()` gets two things wrong for an event stream: a burst of
+   * messages in one task collapses to the last one, and the effect re-runs with the
+   * same event whenever any signal it read while handling it changes. Scoring read the
+   * cursor and then advanced it, so every hit was scored twice. Use this for handling;
+   * keep the signal for display.
+   */
+  private readonly midiEventStream = new Subject<MidiStateEvent>();
+  readonly midiEvents$ = this.midiEventStream.asObservable();
 
   constructor() {
     this.isBrowser = isPlatformBrowser(this.platformId);
@@ -84,7 +127,7 @@ export class MidiServiceService {
     }
 
     const { note, velocity } = msg
-    if (msg.type === 'on' && msg.velocity > 0) {
+    if (msg.type === 'on') {
       this.press(note, velocity)
     } else {
       this.release(note)
@@ -100,7 +143,9 @@ export class MidiServiceService {
   press(note: number, velocity: number) {
     const time = Date.now()
     this.pressedNotes.set(note, { time, vel: velocity })
-    this.midiEvent.set({ note, velocity, type: 'down', time })
+    const event: MidiStateEvent = { note, velocity, type: 'down', time };
+    this.midiEventStream.next(event);
+    this.midiEvent.set(event);
   }
 
   /**
@@ -109,75 +154,142 @@ export class MidiServiceService {
    */
   release(note: number) {
     this.pressedNotes.delete(note)
-    this.midiEvent.set({ note, type: 'up', time: Date.now() })
+    const event: MidiStateEvent = { note, type: 'up', time: Date.now() };
+    this.midiEventStream.next(event);
+    this.midiEvent.set(event);
   }
 
+  // ── Discovery ──────────────────────────────────────────────────────────────
 
-  setupMidiDeviceListeners() {
-    if (!this.isBrowser) {
-      console.log('MIDI setup skipped on server');
-      return;
+  /**
+   * Request WebMIDI access once and keep watching it.
+   *
+   * Idempotent: every caller shares one request and one `MIDIAccess`. Resolves to
+   * `null` — never rejects — when the browser has no WebMIDI, the visitor blocked it,
+   * or we are rendering on the server; `midiAccessState` says which.
+   */
+  ensureMidiAccess(): Promise<MIDIAccess | null> {
+    if (this.access) return Promise.resolve(this.access);
+    if (this.accessRequest) return this.accessRequest;
+    if (
+      !this.isBrowser ||
+      typeof navigator === 'undefined' ||
+      typeof navigator.requestMIDIAccess !== 'function'
+    ) {
+      this.accessState.set('unsupported');
+      return Promise.resolve(null);
     }
-    getMidiInputs().then((inputs) => {
-      this.availableInputs = Array.from(inputs.values());
-      if (inputs.size === 0) {
-        if (this.midiSetupRetries < this.maxRetries) {
-          this.midiSetupRetries++;
-          console.log(`No MIDI devices found. Retry attempt ${this.midiSetupRetries}/${this.maxRetries}`);
-          setTimeout(() => {
-            try {
-              this.setupMidiDeviceListeners();
-            } catch (error) {
-              this.midiSetupRetries = 1000;
-              console.error('Error during MIDI setup retry:', error);
-            }
+    this.accessState.set('requesting');
+    this.accessRequest = this.requestAccess().finally(() => {
+      this.accessRequest = null;
+    });
+    return this.accessRequest;
+  }
 
-          }, 100);
-        } else {
-          console.warn(`No MIDI devices found after ${this.maxRetries} attempts. Stopping retry loop.`);
-        }
-        return;
-      }
+  private async requestAccess(): Promise<MIDIAccess | null> {
+    try {
+      const access = await navigator.requestMIDIAccess({ sysex: false });
+      this.access = access;
+      access.addEventListener('statechange', this.onAccessStateChange);
+      this.accessState.set('granted');
+      this.syncPorts();
+      return access;
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : '';
+      const blocked = name === 'NotAllowedError' || name === 'SecurityError';
+      this.accessState.set(blocked ? 'denied' : 'unsupported');
+      console.error(
+        blocked ? 'MIDI access was refused by the browser' : 'MIDI access failed',
+        error,
+      );
+      return null;
+    }
+  }
 
-      this.ensureDefaultSelections(inputs, this.enabledOutputDevices);
+  /** Legacy entry point for the desktop player; the practice surface calls `ensureMidiAccess`. */
+  setupMidiDeviceListeners(): void {
+    void this.ensureMidiAccess();
+  }
 
-      // Reset retry counter on success
-      //this.midiSetupRetries = 0;
-      for (const device of inputs.values()) {
-        if (this.isInputDeviceSelected(device)) {
-          this.enableInputMidiDevice(device);
-        } else {
-          this.disableInputMidiDevice(device);
-        }
-      }
-    }).catch((error) => {
-      console.error('Erreur lors de la configuration des appareils MIDI:', error);
-      //if (false) {
-      if (this.midiSetupRetries < this.maxRetries) {
-        this.midiSetupRetries++;
-        console.log(`MIDI setup error. Retry attempt ${this.midiSetupRetries}/${this.maxRetries}`);
-        setTimeout(() => {
-          this.setupMidiDeviceListeners();
-        }, 500);
+  private readonly onAccessStateChange = (): void => {
+    this.syncPorts();
+  };
+
+  /**
+   * Bring our view of the ports, and which ones we listen to, in line with the browser's.
+   *
+   * Runs on grant and on every `statechange`, over every port rather than only the one
+   * named in the event, so it is safe to call any number of times and never depends on
+   * event ordering. Chromium keeps an unplugged port in the map as `disconnected`, so
+   * presence in the map is not the test — `state` is.
+   */
+  private syncPorts(): void {
+    const access = this.access;
+    if (!access) return;
+
+    const inputs = Array.from(access.inputs.values());
+    const outputs = Array.from(access.outputs.values());
+    const instruments = inputs.filter((port) => this.isInstrument(port));
+
+    this.connectedInputsState.set(instruments);
+    this.connectedOutputsState.set(outputs.filter((port) => this.isInstrument(port)));
+
+    this.ensureDefaultSelections(instruments);
+
+    const selectedInputIds = this.resolveSelectedInputIds(instruments, inputs);
+    for (const input of inputs) {
+      if (input.state === 'connected' && selectedInputIds.has(input.id)) {
+        this.enableInputMidiDevice(input);
       } else {
-        console.error(`MIDI setup failed after ${this.maxRetries} attempts. Stopping retry loop.`);
+        this.disableInputMidiDevice(input);
       }
-    });
+    }
 
-    getMidiOutputs().then((outputs) => {
-      this.availableOutputs = Array.from(outputs.values());
-      this.ensureDefaultSelections(this.enabledInputDevices, outputs);
-      for (const device of outputs.values()) {
-        if (this.isOutputDeviceSelected(device)) {
-          this.enableOutputMidiDevice(device);
-        } else {
-          this.disableOutputMidiDevice(device);
-        }
+    for (const output of outputs) {
+      if (output.state === 'connected' && this.isOutputDeviceSelected(output)) {
+        this.enableOutputMidiDevice(output);
+      } else {
+        this.disableOutputMidiDevice(output);
       }
-      if (this.enabledOutputDevices.size === 0) {
-        this.setOutputDeviceEnabled(null as unknown as MIDIOutput, true);
+    }
+    if (this.enabledOutputDevices.size === 0) {
+      this.setOutputDeviceEnabled(null as unknown as MIDIOutput, true);
+    }
+  }
+
+  private isInstrument(port: MIDIPort): boolean {
+    return port.state === 'connected' && !this.isThroughPort(port.name);
+  }
+
+  /**
+   * Which inputs to listen to.
+   *
+   * A remembered instrument wins while it is present. A remembered through port wins
+   * only while no instrument is present: earlier builds persisted "Midi Through" as
+   * the keyboard on any Linux load without a piano, and honouring that over a piano
+   * plugged in later is exactly the silent keyboard this exists to prevent. With
+   * nothing remembered, or the remembered device absent, fall back to the first real
+   * instrument rather than to nothing.
+   */
+  private resolveSelectedInputIds(
+    instruments: readonly MIDIInput[],
+    all: readonly MIDIInput[],
+  ): ReadonlySet<string> {
+    const stored = this.getStoredDeviceSelection(this.midiInputStorageKey);
+    if (stored) {
+      const remembered = all.filter(
+        (port) => port.state === 'connected' && stored.has(this.getDeviceKey(port)),
+      );
+      const rememberedInstruments = remembered.filter((port) => this.isInstrument(port));
+      if (rememberedInstruments.length > 0) {
+        return new Set(rememberedInstruments.map((port) => port.id));
       }
-    });
+      if (remembered.length > 0 && instruments.length === 0) {
+        return new Set(remembered.map((port) => port.id));
+      }
+    }
+    const preferred = this.pickPreferredInput(instruments);
+    return preferred ? new Set([preferred.id]) : new Set();
   }
 
   resetSessionOutputs(): void {
@@ -198,22 +310,27 @@ export class MidiServiceService {
   }
 
   enableInputMidiDevice(device: MIDIInput) {
+    // The same port can come back as a fresh object with the same id after a
+    // re-plug; a stale object in the map would never deliver another message.
+    const current = this.enabledInputDevices.get(device.id);
+    if (current === device) return;
+    if (current) this.disableInputMidiDevice(current);
 
-    device.open()
+    device.open().catch((error) => {
+      console.warn(`Could not open MIDI input ${device.name}:`, error);
+    });
     device.addEventListener('midimessage', this.onMidiMessage)
     this.enabledInputDevices.set(device.id, device)
     console.log(`Enabled MIDI input device: ${device.manufacturer} ${device.name} ${device.version} `)
-
   }
 
   isInputMidiDeviceEnabled(device: MIDIInput) {
     return this.enabledInputDevices.has(device.id)
   }
 
+  /** Whether we are listening to this port right now — what a device picker should show. */
   isInputDeviceSelected(device: MIDIInput) {
-    const selected = this.getStoredDeviceSelection(this.midiInputStorageKey);
-    if (!selected) return true;
-    return selected.has(this.getDeviceKey(device));
+    return this.isInputMidiDeviceEnabled(device);
   }
 
 
@@ -224,7 +341,9 @@ export class MidiServiceService {
       return
     }
     device.removeEventListener('midimessage', this.onMidiMessage)
-    device.close()
+    device.close().catch((error) => {
+      console.warn(`Could not close MIDI input ${device.name}:`, error);
+    });
     this.enabledInputDevices.delete(device.id)
   }
 
@@ -244,7 +363,14 @@ export class MidiServiceService {
     if (device === null) {
       return
     }
-    device.open()
+    // Same rule as inputs: a port can return as a new object under the old id.
+    const current = this.enabledOutputDevices.get(device.id);
+    if (current === device) return;
+    if (current) this.disableOutputMidiDevice(current);
+
+    device.open().catch((error) => {
+      console.warn(`Could not open MIDI output ${device.name}:`, error);
+    });
     this.enabledOutputDevices.set(device.id, device)
     console.log(`Enabled MIDI output device: ${device.manufacturer} ${device.name} ${device.version} `)
   }
@@ -257,9 +383,9 @@ export class MidiServiceService {
     if (!device) {
       return
     }
-    // biome-ignore lint/suspicious/noExplicitAny: <explanation>
-    device.removeEventListener('midimessage', this.onMidiMessage as any)
-    device.close()
+    device.close().catch((error) => {
+      console.warn(`Could not close MIDI output ${device.name}:`, error);
+    });
     this.enabledOutputDevices.delete(device.id)
   }
 
@@ -350,41 +476,28 @@ export class MidiServiceService {
     }
   }
 
-  private ensureDefaultSelections(
-    inputs: MIDIInputMap | Map<string, MIDIInput>,
-    outputs: MIDIOutputMap | Map<string, MIDIOutput>
-  ) {
-
+  /**
+   * Record a default the first time a real instrument shows up.
+   *
+   * Only a real instrument: persisting the through port as "the keyboard" is how a
+   * machine that loaded the page once without a piano ended up never listening to the
+   * piano it got later.
+   */
+  private ensureDefaultSelections(instruments: readonly MIDIInput[]): void {
     if (!this.hasStoredDeviceSelection(this.midiInputStorageKey)) {
-
-      const inputList = Array.from(inputs.values());
-      const preferredInput = this.pickPreferredInput(inputList);
+      const preferredInput = this.pickPreferredInput(instruments);
       if (preferredInput) {
         localStorage.setItem(this.midiInputStorageKey, JSON.stringify([this.getDeviceKey(preferredInput)]));
       }
     }
 
     if (!this.hasStoredDeviceSelection(this.midiOutputStorageKey)) {
-      const inputKeys = new Set(
-        Array.from(inputs.values()).map(device => this.getDeviceKey(device))
-      );
       localStorage.setItem(this.midiOutputStorageKey, JSON.stringify(["PIANOML"]));
     }
   }
 
-  private pickPreferredInput(inputs: MIDIInput[]) {
-    if (!inputs.length) return null;
-    const nonThrough = inputs.find(device => !this.isThroughPort(device.name));
-    return nonThrough ?? inputs[0];
-  }
-
-  private pickPreferredOutput(outputs: MIDIOutput[], inputKeys: Set<string>) {
-    if (!outputs.length) return null;
-    // const nonThrough = outputs.find(device => !this.isThroughPort(device.name) && !inputKeys.has(this.getDeviceKey(device)));
-    // if (nonThrough) return nonThrough;
-    // const fallback = outputs.find(device => !inputKeys.has(this.getDeviceKey(device)));
-    // return fallback ?? outputs[0];
-    return ["PIANOML"];
+  private pickPreferredInput(inputs: readonly MIDIInput[]): MIDIInput | null {
+    return inputs.find((device) => this.isInstrument(device)) ?? null;
   }
 
   private isThroughPort(name?: string | null) {
@@ -395,71 +508,34 @@ export class MidiServiceService {
 }
 
 
+const NOTE_OFF = 0x8;
+const NOTE_ON = 0x9;
+
+/**
+ * Note-on or note-off, or nothing.
+ *
+ * Only the two note commands are notes. Everything else with three bytes — the sustain
+ * pedal (CC 64), pitch bend, polyphonic aftertouch — used to fall through as "off" for
+ * whatever its second byte happened to be, so pressing the pedal while holding E4
+ * silenced E4. A note-on with velocity 0 is a note-off: that is how Casio and many
+ * others send a release, and the two must be indistinguishable downstream.
+ */
 function parseMidiMessage(event: MIDIMessageEvent): MidiEvent | null {
   const data = event.data
   if (data?.length !== 3) {
     return null
   }
 
-  const status = data[0]
-  const command = status >>> 4
+  const command = data[0] >>> 4
+  if (command !== NOTE_ON && command !== NOTE_OFF) {
+    return null
+  }
+
+  const velocity = data[2]
   return {
-    type: command === 0x9 ? 'on' : 'off',
+    type: command === NOTE_ON && velocity > 0 ? 'on' : 'off',
     note: data[1],
-    velocity: data[2],
+    velocity,
     timeStamp: event.timeStamp,
-  }
-}
-
-
-export async function getMidiInputs(): Promise<MIDIInputMap> {
-  const result = await navigator.permissions.query({ name: "midi" })
-  if (result.state === "denied") {
-    console.warn('Your browser is not allowing MIDI. Please consider enabling it in your browser settings.');
-    throw new Error('MIDI permission denied');
-  }
-  try {
-    const midiAccess = await navigator.requestMIDIAccess()
-    return new Promise((resolve) => {
-      const checkDevices = () => {
-        const inputs = midiAccess.inputs as unknown as MIDIInputMap;
-        if (inputs.size > 0) {
-          resolve(inputs);
-        } else {
-          // Réessayer après un court délai
-          setTimeout(checkDevices, 1000);
-        }
-      };
-      midiAccess.addEventListener('statechange', checkDevices);
-
-      // Vérifier immédiatement
-      checkDevices();
-
-      setTimeout(() => {
-        midiAccess.removeEventListener('statechange', checkDevices);
-        if (result.state !== "denied") {
-          resolve(midiAccess.inputs as unknown as MIDIInputMap);
-        }
-      }, 2000);
-    });
-
-
-  } catch (error) {
-    console.warn(`Error accessing MIDI devices: ${error}`)
-    throw error;
-  }
-}
-
-export async function getMidiOutputs(): Promise<MIDIOutputMap> {
-  if (!window.navigator.requestMIDIAccess) {
-    return new Map()
-  }
-
-  try {
-    const midiAccess = await window.navigator.requestMIDIAccess()
-    return midiAccess.outputs as MIDIOutputMap
-  } catch (error) {
-    console.error(`Error accessing MIDI devices: ${error}`)
-    return new Map()
   }
 }

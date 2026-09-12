@@ -1,4 +1,5 @@
-import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MidiServiceService } from '../../shared/services/midi-service.service';
 import { PracticeAudioService } from './practice-audio.service';
 import { type NoteVerdict, PracticeSessionService } from './practice-session.service';
@@ -33,20 +34,43 @@ export class PracticeMidiService {
   /** Keys currently held down — bound straight to the virtual keyboard. */
   readonly heldNotes = this.heldState.asReadonly();
   readonly lastEvent = this.lastEventState.asReadonly();
+  /** True while an attempt is being scored. Says nothing about hardware. */
   readonly isListening = this.isListeningState.asReadonly();
 
-  /** True when at least one MIDI input is connected and enabled. */
-  readonly hasDevice = computed(() => this.isListeningState());
+  /**
+   * True when a MIDI instrument is plugged in.
+   *
+   * Derived from the browser's port list, not from `isListening`: the two used to be
+   * one signal, so the "MIDI keyboard" option stayed greyed out with a piano attached
+   * until Play was pressed — and then lit up with no piano at all.
+   */
+  readonly hasDevice = this.midi.hasConnectedInput;
+
+  /** True when the visitor has blocked MIDI for this site. A cable will not fix it. */
+  readonly isBlocked = computed(() => this.midi.midiAccessState() === 'denied');
 
   constructor() {
-    // `midiEvent` is a signal, so this reacts without a subscription to unwind.
-    effect(() => {
-      const event = this.midi.midiEvent();
-      if (!event) return;
-      this.handle(event.note, event.type, event.time);
-    });
+    // A subscription, not an `effect()` on the `midiEvent` signal. The effect version
+    // scored every hit twice: `recordNote` reads the cursor and the wait gate, then
+    // advances them, and an effect that changes a signal it read is re-run — with the
+    // same note-on. It also collapsed a chord's burst of messages to the last one.
+    // The stream delivers each event once, synchronously, outside any reactive context.
+    this.midi.midiEvents$
+      .pipe(takeUntilDestroyed())
+      .subscribe((event) => this.handle(event.note, event.type, event.time));
 
     this.destroyRef.onDestroy(() => this.stop());
+
+    // Ask for the hardware as soon as the practice surface exists. Nothing on this
+    // route asked before, so the browser never enumerated the ports and a connected
+    // piano was invisible by construction. The access object is kept by the shared
+    // service, which keeps watching `statechange` for plug and unplug.
+    void this.midi.ensureMidiAccess();
+  }
+
+  /** Resolves once the browser has answered the access request, whichever way. */
+  ready(): Promise<void> {
+    return this.midi.ensureMidiAccess().then(() => undefined);
   }
 
   start(): void {
@@ -111,19 +135,18 @@ export class PracticeMidiService {
 
   // ── Device management (delegated) ─────────────────────────────────────────
 
-  /** Available inputs, for a device picker. */
-  inputs(): MIDIInput[] {
-    const access = (this.midi as unknown as { midiAccess?: MIDIAccess }).midiAccess;
-    return access ? [...access.inputs.values()] : [];
+  /** Instruments plugged in right now, for a device picker. */
+  inputs(): readonly MIDIInput[] {
+    return this.midi.connectedInputs();
   }
 
+  /** Listen to this input only, and remember it. */
   enableInput(device: MIDIInput): void {
-    this.midi.enableInputMidiDevice(device);
-    this.isListeningState.set(true);
+    this.midi.setInputDeviceEnabled(device, true);
   }
 
   disableInput(device: MIDIInput): void {
-    this.midi.disableInputMidiDevice(device);
+    this.midi.setInputDeviceEnabled(device, false);
   }
 
   isInputEnabled(device: MIDIInput): boolean {

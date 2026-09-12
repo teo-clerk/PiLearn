@@ -192,6 +192,7 @@ export class PracticeSessionViewComponent {
     typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator,
   );
   readonly midiAvailable = this.midi.hasDevice;
+  readonly midiBlocked = this.midi.isBlocked;
   readonly qwertyOctave = this.qwerty.octave;
 
   readonly showKeyHints = computed(() => this.inputSource() === 'QWERTY');
