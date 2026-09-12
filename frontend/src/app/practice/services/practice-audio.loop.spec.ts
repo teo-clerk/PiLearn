@@ -100,6 +100,7 @@ describe('PracticeAudioService looping and restarts', () => {
             currentStage: () => null,
             roadmap: () => ({ targetTempoBpm: 60 }),
             rewindToChunkStart: () => undefined,
+            completeLoopPass: () => { order.push('pass'); },
           },
         },
         {
@@ -150,7 +151,9 @@ describe('PracticeAudioService looping and restarts', () => {
       (found, entry, index) => (entry === 'start' ? [...found, index] : found), []);
     expect(starts.length).toBe(2);
     expect(order.slice(starts[0], starts[1])).toContain('rewind');
-    // Looping is a drill, not a run: the summary does not fire between passes.
+    // Looping is a drill, not a run: the summary does not fire between passes — but
+    // the pass that ended is owed in full, so the summary at Stop can divide by it.
+    expect(order.slice(starts[0], starts[1])).toContain('pass');
     expect(onEnd).not.toHaveBeenCalled();
   });
 
@@ -178,6 +181,8 @@ describe('PracticeAudioService looping and restarts', () => {
     expect(player.stop).toHaveBeenCalledTimes(1);
     expect(onEnd).toHaveBeenCalledTimes(1);
     expect(player.start).toHaveBeenCalledTimes(1);
+    // A run that ends is scored by its caller, not counted as a pass behind another.
+    expect(order).not.toContain('pass');
   });
 
   /**

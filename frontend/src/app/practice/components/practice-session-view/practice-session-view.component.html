@@ -111,6 +111,7 @@
     <app-attempt-summary
       [result]="result"
       [stageCleared]="stageCleared()"
+      [measureNumbers]="measureNumbers()"
       (retry)="retryStage()"
       (advance)="advanceStage()"
       (dismiss)="dismissSummary()"

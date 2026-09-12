@@ -116,6 +116,11 @@ export class PracticeSessionViewComponent {
   readonly requiresReview = this.scoreService.requiresReview;
   readonly alignmentIndex = computed(() => this.document()?.alignment ?? null);
 
+  /** Notation index -> printed bar number, so the summary says "Bar 12a", not "Bar 13". */
+  readonly measureNumbers = computed<ReadonlyMap<number, string>>(
+    () => new Map(this.scoreService.measures().map((m) => [m.index, m.number] as const)),
+  );
+
   readonly activeChunk = computed<ChunkRange | null>(() => {
     const chunk = this.session.currentChunk();
     return chunk
@@ -494,14 +499,15 @@ export class PracticeSessionViewComponent {
   /**
    * Stop and score the attempt.
    *
-   * `notesExpected` is the note count of the whole chunk for the active hand — a
-   * learner who stops halfway must not be scored as if the rest were correct.
+   * Scored before the transport is torn down: `audio.stop()` resets the cursor, and
+   * the scorer reads it to learn how far the current loop pass got. The other order
+   * would count every pass in progress as never started.
    */
   stop(): void {
     if (!this.session.isPlaying()) return;
+    this.session.finishAttempt();
     this.audio.stop();
     this.midi.stop();
-    this.session.finishAttempt(this.expectedNoteCountForChunk());
     this.showSummary.set(true);
   }
 
@@ -515,7 +521,7 @@ export class PracticeSessionViewComponent {
   private onChunkComplete(): void {
     if (!this.session.isPlaying()) return;
     this.midi.stop();
-    const result = this.session.finishAttempt(this.expectedNoteCountForChunk());
+    const result = this.session.finishAttempt();
     this.showSummary.set(true);
     this.checkpoint(result.pitchAccuracy);
   }
@@ -682,36 +688,6 @@ export class PracticeSessionViewComponent {
 
   toggleLoop(): void {
     this.session.setLoop(!this.loopEnabled());
-  }
-
-  /**
-   * How many notes this chunk asks of the hand being practised.
-   *
-   * Zero is a real answer, not a broken one: a hands-separate stage over bars where
-   * that hand rests expects nothing, and the scorer reads that as a perfect run. This
-   * used to return a floor of 1, which turned an exercise the learner could not fail
-   * into 0% and a RETRY.
-   */
-  private expectedNoteCountForChunk(): number {
-    const chunk = this.session.currentChunk();
-    if (!chunk) return 0;
-
-    const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
-    const mode = this.session.handMode();
-    const isRhythm = this.session.practiceMode() === 'RHYTHM';
-
-    let count = 0;
-    for (const step of steps) {
-      const pitchesForHand =
-        mode === 'BOTH'
-          ? step.pitches.length
-          : step.hands.filter((hand) => hand === mode).length;
-      // A rhythm stage owes one tap per onset, not one per pitch: a three-note chord
-      // is a single beat to tap, and counting it as three notes scored every rhythm
-      // attempt against notes the learner was told not to worry about.
-      count += isRhythm ? (pitchesForHand > 0 ? 1 : 0) : pitchesForHand;
-    }
-    return count;
   }
 
   // ── Summary overlay ────────────────────────────────────────────────────────

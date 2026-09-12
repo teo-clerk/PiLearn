@@ -8,8 +8,10 @@ import type {
   Roadmap,
   RoadmapChunk,
   RoadmapStage,
+  TimelineStep,
 } from '../../core/score/score-document.model';
 import { AlignmentCursorService } from './alignment-cursor.service';
+import { countExpectedNotes } from './expected-notes';
 import { CountInStateService } from './count-in-state.service';
 import { PracticeFeedbackService } from './practice-feedback.service';
 import { WaitGateService } from './wait-gate.service';
@@ -112,9 +114,16 @@ export interface PlayedNote {
 
 export interface MeasureTally {
   measureIndex: number;
+  /** Notes recorded in this bar — what was played, not what the score asked for. */
   expected: number;
   correct: number;
   wrong: number;
+  /**
+   * Always 0 today. A miss is only known at the end of the attempt, as the remainder of
+   * what was asked, and is deliberately not spread back over bars: the per-bar error
+   * tolerance in the mastery criterion was set against wrong notes alone, and charging
+   * unplayed notes to bars would tighten every FLOW stage without anyone deciding to.
+   */
   missed: number;
   timingRmsMs: number;
 }
@@ -125,6 +134,7 @@ export interface AttemptResult {
   notesExpected: number;
   notesCorrect: number;
   notesWrong: number;
+  /** What was asked for and never played on pitch: expected minus on-pitch notes. */
   notesMissed: number;
   timingMeanMs: number;
   timingRmsMs: number;
@@ -132,6 +142,8 @@ export interface AttemptResult {
   rushBiasMs: number;
   measureResults: MeasureTally[];
   durationMs: number;
+  /** Full loop passes played before this result was taken; 0 for an un-looped run. */
+  passesCompleted: number;
 }
 
 /**
@@ -199,6 +211,27 @@ export class PracticeSessionService {
    */
   private readonly scoredThisPass = new Set<string>();
 
+  /**
+   * Loop bookkeeping: how much the learner has been asked for so far.
+   *
+   * A loop pass re-enters the chunk without closing the attempt. The record keeps
+   * growing across passes — rightly, every pass owes every note — but until this
+   * existed the denominator was one chunk's worth, taken at Stop. Two passes over six
+   * notes with one slip were shown as 11 / 6 and 183%. Every completed pass adds the
+   * chunk's notes here; the pass in progress is counted at Stop by how far it got.
+   */
+  private readonly passesCompletedState = signal(0);
+  private readonly expectedInCompletedPassesState = signal(0);
+
+  /**
+   * Furthest bar a note of the current pass landed in; -1 before the first.
+   *
+   * A plain field for the same reason `scoredThisPass` is: written on every keypress
+   * and rendered by nothing. It is the fallback position for scoring after the
+   * transport has been torn down and the cursor reset with it.
+   */
+  private furthestMeasureThisPass = -1;
+
   readonly roadmap = this.roadmapState.asReadonly();
   readonly isPlaying = this.isPlayingState.asReadonly();
   readonly played = this.playedState.asReadonly();
@@ -206,6 +239,7 @@ export class PracticeSessionService {
   readonly consecutivePasses = this.consecutivePassesState.asReadonly();
   readonly lastResult = this.lastResultState.asReadonly();
   readonly waitChunkComplete = this.waitChunkCompleteState.asReadonly();
+  readonly passesCompleted = this.passesCompletedState.asReadonly();
 
   /** Every stage across every chunk, flattened into practice order. */
   readonly allStages = computed<ResolvedStage[]>(() => {
@@ -638,11 +672,10 @@ export class PracticeSessionService {
         return verdict;
       }
 
-      this.playedState.update((notes) => [
-        ...notes,
-        { midi, atMs, verdict, deviationMs: deviation,
-          measureIndex: this.cursor.currentMeasure() },
-      ]);
+      this.pushPlayed({
+        midi, atMs, verdict, deviationMs: deviation,
+        measureIndex: this.cursor.currentMeasure(),
+      });
       // No expected pitches on a rhythm stage: any key is the right key, so naming
       // one would contradict what the screen just told the learner.
       this.feedback.register(midi, verdict, [], deviation);
@@ -685,16 +718,13 @@ export class PracticeSessionService {
     // press that is not a note of the score against the notes that are. The gate still
     // hears it below, so a note rolled early into the next step is carried as before.
     if (!this.isRepeatHit(midi, verdict, expectedAtMs)) {
-      this.playedState.update((notes) => [
-        ...notes,
-        {
-          midi,
-          atMs,
-          verdict,
-          deviationMs: deviation,
-          measureIndex: this.cursor.currentMeasure(),
-        },
-      ]);
+      this.pushPlayed({
+        midi,
+        atMs,
+        verdict,
+        deviationMs: deviation,
+        measureIndex: this.cursor.currentMeasure(),
+      });
 
       // Raised here rather than in the three input handlers for the same reason
       // `advanceIfStepSatisfied` is: MIDI, QWERTY and the on-screen keyboard all funnel
@@ -875,35 +905,76 @@ export class PracticeSessionService {
     }
   }
 
-  /** Note the transport expected but nobody played. */
-  recordMissed(midi: number, measureIndex: number, atMs: number): void {
-    this.playedState.update((notes) => [
-      ...notes,
-      { midi, atMs, verdict: 'MISSED', deviationMs: 0, measureIndex },
-    ]);
+  // ── Scoring ────────────────────────────────────────────────────────────────
+
+  /** Notes the hand being practised owes over these steps. */
+  expectedNotesInSteps(steps: readonly TimelineStep[]): number {
+    return countExpectedNotes(steps, this.handMode(), this.practiceMode());
+  }
+
+  /**
+   * How many notes the current chunk asks of the hand being practised.
+   *
+   * Zero is a real answer, not a broken one: a hands-separate stage over bars where
+   * that hand rests expects nothing, and the scorer reads that as a perfect run. This
+   * used to return a floor of 1, which turned an exercise the learner could not fail
+   * into 0% and a RETRY.
+   */
+  expectedNotesForChunk(): number {
+    const chunk = this.currentChunk();
+    if (!chunk) return 0;
+    return this.expectedNotesInSteps(
+      this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure),
+    );
+  }
+
+  /**
+   * The transport reached the end of the chunk and is about to start it again.
+   *
+   * Named for the end of a pass rather than the start of one, so that nobody wires it
+   * into `startChunk` — which also runs the first pass, where nothing has been owed
+   * yet. The pass just played is owed in full before the next one starts owing.
+   */
+  completeLoopPass(): void {
+    if (!this.isPlayingState()) return;
+    const owed = this.expectedNotesForChunk();
+    this.expectedInCompletedPassesState.update((total) => total + owed);
+    this.passesCompletedState.update((passes) => passes + 1);
+    this.furthestMeasureThisPass = -1;
   }
 
   /**
    * Close the attempt, score it, and advance the mastery counters.
    *
-   * `notesExpected` comes from the caller because only it knows how much of the chunk
-   * was actually reached — a learner who stops halfway must not be scored as if the
-   * remaining notes were correct.
+   * The denominator is this service's to compute, not the caller's: it is the notes
+   * owed over every pass the loop completed plus however far the current pass got, and
+   * only the session knows how many passes there were. See {@link completeLoopPass}.
    */
-  finishAttempt(notesExpected: number, nowMs: number = performance.now()): AttemptResult {
+  finishAttempt(nowMs: number = performance.now()): AttemptResult {
     const notes = this.playedState();
     const criterion = this.criterion();
+    const notesExpected = this.notesExpectedSoFar();
 
     const correct = notes.filter((n) => n.verdict === 'CORRECT');
     const wrong = notes.filter((n) => n.verdict === 'WRONG');
-    const missed = notes.filter((n) => n.verdict === 'MISSED');
+    // On the right pitch, on time or not. What was asked for and never played is the
+    // remainder — nothing records a miss as it happens, and nothing needs to.
+    const onPitch = notes.filter(
+      (n) => n.verdict === 'CORRECT' || n.verdict === 'EARLY' || n.verdict === 'LATE',
+    );
+    const notesMissed = Math.max(0, notesExpected - onPitch.length);
 
     // Nothing asked, nothing wrong. A chunk can legitimately expect no notes at all —
     // a left-hand stage over bars the left hand sits out — and the learner plays it
     // perfectly by playing nothing. Dividing by a floor of 1 instead scored that as
     // zero correct out of one imaginary note: 0%, a RETRY, and one rung from a
     // STEP_DOWN that would drop the tempo over a passage of rests.
-    const accuracy = notesExpected <= 0 ? 1 : correct.length / notesExpected;
+    //
+    // The clamp is a backstop, not the fix. A note recorded without an onset (see
+    // `isRepeatHit`) is not keyed against its step, so a key held through the count-in
+    // gap can still be credited twice; however that happens, nobody is shown 183%.
+    const accuracy =
+      notesExpected <= 0 ? 1 : Math.min(1, correct.length / notesExpected);
 
     const deviations = correct.map((n) => n.deviationMs);
     const mean =
@@ -944,12 +1015,13 @@ export class PracticeSessionService {
       notesExpected,
       notesCorrect: correct.length,
       notesWrong: wrong.length,
-      notesMissed: missed.length,
+      notesMissed,
       timingMeanMs: Math.round(mean),
       timingRmsMs: Math.round(rms),
       rushBiasMs: Math.round(mean),
       measureResults,
       durationMs: Math.round(nowMs - this.attemptStartMs()),
+      passesCompleted: this.passesCompletedState(),
     };
 
     this.isPlayingState.set(false);
@@ -972,6 +1044,55 @@ export class PracticeSessionService {
   private resetAttempt(): void {
     this.playedState.set([]);
     this.lastResultState.set(null);
+    this.passesCompletedState.set(0);
+    this.expectedInCompletedPassesState.set(0);
+    this.furthestMeasureThisPass = -1;
+  }
+
+  /**
+   * Everything the attempt has asked for so far.
+   *
+   * With no completed pass this is the whole chunk, as it always was: a learner who
+   * stops halfway is not scored as if the rest were correct. With passes behind it, the
+   * completed passes alone already amount to a whole chunk, so a Stop pressed the moment
+   * a new pass began cannot read 0 / 0 and pass.
+   */
+  private notesExpectedSoFar(): number {
+    if (this.passesCompletedState() === 0) return this.expectedNotesForChunk();
+    return this.expectedInCompletedPassesState() + this.expectedNotesReachedThisPass();
+  }
+
+  /**
+   * Notes the current pass has asked for so far.
+   *
+   * The transport is authoritative while it is still standing in the chunk. Once it has
+   * been torn down — `PracticeAudioService.stop()` resets the cursor, and the view
+   * scores before that for exactly this reason — fall back to the furthest bar the
+   * learner's own notes reached: `currentMeasure` is what `recordNote` stamps on every
+   * note, and the one position every caller can supply.
+   */
+  private expectedNotesReachedThisPass(): number {
+    const chunk = this.currentChunk();
+    if (!chunk) return 0;
+    const steps = this.cursor.stepsInRange(chunk.startMeasure, chunk.endMeasure);
+
+    const current = this.cursor.currentStep();
+    if (
+      current &&
+      current.measure_index >= chunk.startMeasure &&
+      current.measure_index <= chunk.endMeasure
+    ) {
+      return this.expectedNotesInSteps(steps.filter((step) => step.index <= current.index));
+    }
+    return this.expectedNotesInSteps(
+      steps.filter((step) => step.measure_index <= this.furthestMeasureThisPass),
+    );
+  }
+
+  /** The one way a note enters the record, so the pass high-water mark cannot be skipped. */
+  private pushPlayed(note: PlayedNote): void {
+    this.playedState.update((notes) => [...notes, note]);
+    this.furthestMeasureThisPass = Math.max(this.furthestMeasureThisPass, note.measureIndex);
   }
 
   /**

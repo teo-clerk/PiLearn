@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import type { Roadmap, RoadmapStage } from '../../core/score/score-document.model';
+import type { Roadmap, RoadmapStage, TimelineStep } from '../../core/score/score-document.model';
 import { AlignmentCursorService } from './alignment-cursor.service';
 import { PracticeSessionService } from './practice-session.service';
 
@@ -17,6 +17,8 @@ import { PracticeSessionService } from './practice-session.service';
  */
 describe('PracticeSessionService scoring an empty chunk', () => {
   let session: PracticeSessionService;
+  /** What the chunk asks for; empty unless a test says otherwise. */
+  let steps: TimelineStep[];
 
   function stage(): RoadmapStage {
     return {
@@ -32,6 +34,7 @@ describe('PracticeSessionService scoring an empty chunk', () => {
   }
 
   beforeEach(() => {
+    steps = [];
     TestBed.configureTestingModule({
       providers: [
         {
@@ -45,7 +48,7 @@ describe('PracticeSessionService scoring an empty chunk', () => {
             next: () => undefined,
             jumpToMeasure: () => undefined,
             reset: () => undefined,
-            stepsInRange: () => [],
+            stepsInRange: () => steps,
           },
         },
       ],
@@ -66,7 +69,7 @@ describe('PracticeSessionService scoring an empty chunk', () => {
   it('scores an attempt with nothing to play as 100%, not 0%', () => {
     session.startAttempt(0);
 
-    const result = session.finishAttempt(0, 1000);
+    const result = session.finishAttempt(1000);
 
     expect(result.pitchAccuracy).toBe(1);
   });
@@ -79,7 +82,7 @@ describe('PracticeSessionService scoring an empty chunk', () => {
   it('passes that attempt, so an exercise of rests does not block the ladder', () => {
     session.startAttempt(0);
 
-    const result = session.finishAttempt(0, 1000);
+    const result = session.finishAttempt(1000);
 
     expect(result.verdict).toBe('PASS');
     expect(session.consecutivePasses()).toBe(1);
@@ -87,10 +90,15 @@ describe('PracticeSessionService scoring an empty chunk', () => {
 
   /** A real note count still divides by itself; this is not a blanket amnesty. */
   it('still scores a chunk that did ask for notes', () => {
+    steps = [48, 50, 52, 53].map(
+      (midi, index) =>
+        ({ index, measure_index: 0, pitches: [midi], hands: ['LEFT'] }) as unknown as TimelineStep,
+    );
     session.startAttempt(0);
 
-    const result = session.finishAttempt(4, 1000);
+    const result = session.finishAttempt(1000);
 
+    expect(result.notesExpected).toBe(4);
     expect(result.pitchAccuracy).toBe(0);
   });
 });

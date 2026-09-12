@@ -88,6 +88,7 @@ describe('PracticeAudioService count-in lifecycle', () => {
             currentStage: () => null,
             roadmap: () => ({ targetTempoBpm: 60 }),
             rewindToChunkStart: () => undefined,
+            completeLoopPass: () => undefined,
           },
         },
         {

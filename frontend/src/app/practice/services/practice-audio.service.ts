@@ -781,7 +781,9 @@ export class PracticeAudioService {
 
     if (this.session.loopEnabled()) {
       // Loop without scoring: the learner asked to keep drilling, and firing the
-      // summary on every pass would make looping unusable.
+      // summary on every pass would make looping unusable. The pass that just ended is
+      // still owed in full, so the summary at Stop divides by every pass played.
+      this.session.completeLoopPass();
       void this.startChunk(callback ?? (() => undefined));
       return;
     }

@@ -33,6 +33,7 @@
 .stat { display: flex; flex-direction: column; padding: 0.5rem; background: var(--as-raised); border-radius: 8px; }
 .stat dt { font-size: 0.62rem; color: var(--as-muted); text-transform: uppercase; }
 .stat dd { margin: 0; font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat__note { font-size: 0.62rem; color: var(--as-muted); }
 
 .timing { margin: 0 0 0.9rem; font-size: 0.8rem; color: var(--as-muted); }
 

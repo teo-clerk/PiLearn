@@ -15,6 +15,9 @@
       </div>
       <div class="stat">
         <dt>Correct</dt><dd>{{ result().notesCorrect }} / {{ result().notesExpected }}</dd>
+        @if (passesLabel(); as passes) {
+          <span class="stat__note">{{ passes }}</span>
+        }
       </div>
       <div class="stat">
         <dt>Wrong</dt><dd>{{ result().notesWrong }}</dd>
@@ -29,9 +32,9 @@
     @if (worstMeasures().length > 0) {
       <h3 class="weak__heading">Where it went wrong</h3>
       <ul class="weak">
-        @for (item of worstMeasures(); track item.measure) {
+        @for (item of worstMeasures(); track item.label) {
           <li>
-            <span>Bar {{ item.measure }}</span>
+            <span>Bar {{ item.label }}</span>
             <span class="weak__count">
               {{ item.errors }} error{{ item.errors > 1 ? 's' : '' }}
             </span>

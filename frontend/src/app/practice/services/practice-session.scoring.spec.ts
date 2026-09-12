@@ -25,7 +25,9 @@ describe('PracticeSessionService scoring', () => {
     return {
       handMode: 'BOTH', tempoBpm: 60, mode, label: mode,
       showNoteNames: false, guideOpposingHand: false, estimatedMinutes: 5,
-      criterion: { pitchAccuracy: 0.95, timingAccuracy: 0.9, consecutiveCleanRuns: 2 },
+      criterion: {
+        minPitchAccuracy: 0.95, maxTimingRmsMs: 0, consecutiveCleanRuns: 2, maxErrorsPerMeasure: 2,
+      },
     } as unknown as RoadmapStage;
   }
 
@@ -149,7 +151,9 @@ describe('PracticeSessionService rests', () => {
     return {
       handMode: 'LEFT', tempoBpm: 60, mode: 'WAIT', label: 'Left hand',
       showNoteNames: false, guideOpposingHand: false, estimatedMinutes: 5,
-      criterion: { pitchAccuracy: 0.95, timingAccuracy: 0.9, consecutiveCleanRuns: 2 },
+      criterion: {
+        minPitchAccuracy: 0.95, maxTimingRmsMs: 0, consecutiveCleanRuns: 2, maxErrorsPerMeasure: 2,
+      },
     } as unknown as RoadmapStage;
   }
 

@@ -22,14 +22,30 @@ export class AttemptSummaryComponent {
   readonly result = input.required<AttemptResult>();
   /** True when the stage's clean-run requirement is met. */
   readonly stageCleared = input<boolean>(false);
+  /** Notation index -> printed bar number. Falls back to index + 1 when absent. */
+  readonly measureNumbers = input<ReadonlyMap<number, string>>(new Map());
 
   readonly retry = output<void>();
   readonly advance = output<void>();
   readonly dismiss = output<void>();
 
+  /** Wrong or unplayed notes in the run — what "clean" means to a learner. */
+  readonly slips = computed(() => this.result().notesWrong + this.result().notesMissed);
+
+  /**
+   * "Clean run" means what it says.
+   *
+   * The mastery criterion tolerates a couple of errors per bar, so a run with one slip
+   * still passes — and used to be announced as clean, directly above a list of where it
+   * went wrong. A pass is a pass; it is only called clean when nothing went wrong.
+   */
   readonly title = computed(() => {
     switch (this.result().verdict) {
-      case 'PASS': return 'Clean run';
+      case 'PASS': {
+        const slips = this.slips();
+        if (slips === 0) return 'Clean run';
+        return slips === 1 ? 'Passed, with a slip' : 'Passed, with slips';
+      }
       case 'STEP_DOWN': return 'Let us slow down';
       default: return 'Not quite yet';
     }
@@ -45,9 +61,20 @@ export class AttemptSummaryComponent {
     const result = this.result();
 
     if (result.verdict === 'PASS') {
-      return this.stageCleared()
-        ? 'Stage complete — move on when you are ready.'
-        : 'One more clean run to clear this stage.';
+      if (this.slips() === 0) {
+        return this.stageCleared()
+          ? 'Stage complete — move on when you are ready.'
+          : 'One more clean run to clear this stage.';
+      }
+      const next = this.stageCleared()
+        ? 'move on when you are ready'
+        : 'one more clean run to clear this stage';
+      const worst = this.worstMeasures()[0];
+      if (worst) {
+        return `Bar ${worst.label} slipped, but the run still counts — ${next}.`;
+      }
+      const missed = result.notesMissed;
+      return `${missed} note${missed === 1 ? '' : 's'} went unplayed, but the run still counts — ${next}.`;
     }
     if (result.verdict === 'STEP_DOWN') {
       return 'Drop the tempo a step and rebuild it from there.';
@@ -55,13 +82,20 @@ export class AttemptSummaryComponent {
 
     const worst = this.worstMeasures()[0];
     return worst
-      ? `Bar ${worst.measure} is costing the most — try it on its own.`
+      ? `Bar ${worst.label} is costing the most — try it on its own.`
       : 'Run it again and keep the pulse steady.';
   });
 
+  /** Never above 100: the service clamps, and a display should not trust that alone. */
   readonly accuracyPercent = computed(() =>
-    Math.round(this.result().pitchAccuracy * 100),
+    Math.min(100, Math.round(this.result().pitchAccuracy * 100)),
   );
+
+  /** "over 3 passes" when the loop ran; nothing for a single run. */
+  readonly passesLabel = computed(() => {
+    const passes = this.result().passesCompleted;
+    return passes > 0 ? `over ${passes + 1} passes` : '';
+  });
 
   readonly timingSummary = computed(() => {
     const { rushBiasMs, timingRmsMs } = this.result();
@@ -72,8 +106,11 @@ export class AttemptSummaryComponent {
   /** The three bars that cost the most, so the advice points somewhere specific. */
   readonly worstMeasures = computed(() =>
     this.result()
-      .measureResults.map((m) => ({
-        measure: m.measureIndex + 1,
+      .measureResults
+      // A note recorded with the cursor parked at -1 has no bar to blame.
+      .filter((m) => m.measureIndex >= 0)
+      .map((m) => ({
+        label: this.measureNumbers().get(m.measureIndex) ?? String(m.measureIndex + 1),
         errors: m.wrong + m.missed,
       }))
       .filter((m) => m.errors > 0)
