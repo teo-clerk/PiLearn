@@ -1,14 +1,10 @@
-import { Component, ChangeDetectorRef, OnDestroy, computed, inject, PLATFORM_ID, NgZone, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { RouterModule } from '@angular/router';
-// biome-ignore lint/style/useImportType: <explanation>
-import { BreadcrumbService } from '../../services/breadcrumb.service';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
-
+import { Component, PLATFORM_ID, computed, inject } from '@angular/core';
+import { Router, RouterModule } from '@angular/router';
 import { map, Observable, tap } from 'rxjs';
-import { AuthService } from '../../../account/services/auth.service';
-
 import versionInfo from '../../../../assets/version.json';
+import { AuthService } from '../../../account/services/auth.service';
+import { BreadcrumbService } from '../../services/breadcrumb.service';
 import { MidiServiceService } from '../../services/midi-service.service';
 
 @Component({
@@ -17,158 +13,71 @@ import { MidiServiceService } from '../../services/midi-service.service';
   templateUrl: './layout.component.html',
   styleUrl: './layout.component.css',
 })
-export class LayoutComponent implements OnDestroy {  
-    version = versionInfo;
+export class LayoutComponent {
+  readonly version = versionInfo;
 
   private readonly midiService = inject(MidiServiceService);
+  private readonly platformId = inject(PLATFORM_ID);
+  private readonly authService = inject(AuthService);
 
-  /**
-   * Whether this browser implements WebMIDI at all.
-   *
-   * Reported separately from connection state so a Firefox user sees "not supported"
-   * rather than sitting forever on "not connected" and hunting for a cable.
-   */
-  readonly midiSupported = signal(
-    isPlatformBrowser(inject(PLATFORM_ID)) &&
-      typeof navigator !== 'undefined' &&
-      'requestMIDIAccess' in navigator,
-  );
+  readonly breadcrumbService = inject(BreadcrumbService);
+  readonly router = inject(Router);
 
-  /** True once a note has arrived from a device — the only proof one is really live. */
-  readonly midiConnected = computed(() => this.midiService.midiEvent() !== null);
+  readonly midiState = this.midiService.midiAccessState;
+  readonly midiConnected = this.midiService.hasConnectedInput;
+  readonly midiDeviceName = this.midiService.activeInputName;
+
+  readonly midiStatusClass = computed(() => {
+    const state = this.midiState();
+    if (state === 'requesting') return 'midi--searching';
+    if (state === 'denied') return 'midi--blocked';
+    if (state === 'unsupported') return 'midi--unsupported';
+    return this.midiConnected() ? 'midi--on' : '';
+  });
 
   readonly midiLabel = computed(() => {
-    if (!this.midiSupported()) return 'MIDI unavailable';
-    return this.midiConnected() ? 'MIDI connected' : 'No MIDI';
+    const state = this.midiState();
+    if (state === 'requesting') return 'Searching MIDI…';
+    if (state === 'denied') return 'MIDI blocked';
+    if (state === 'unsupported') return 'MIDI: Chrome only';
+    if (this.midiConnected()) return this.midiDeviceName() ?? 'USB MIDI connected';
+    return 'No USB MIDI';
   });
 
   readonly midiTitle = computed(() => {
-    if (!this.midiSupported()) return 'WebMIDI is only available in Chromium-based browsers';
-    return this.midiConnected()
-      ? 'A MIDI device is sending notes'
-      : 'Connect a MIDI keyboard, or use your computer keyboard in practice';
+    const state = this.midiState();
+    if (state === 'denied') {
+      return 'MIDI permission denied — click address bar icon → Site settings → MIDI devices → Allow, then reload';
+    }
+    if (state === 'unsupported') {
+      return 'WebMIDI requires Chrome, Chromium, or Brave on localhost';
+    }
+    if (this.midiConnected()) {
+      return `Connected to ${this.midiDeviceName() ?? 'USB MIDI keyboard'}`;
+    }
+    return 'Plug in a USB MIDI keyboard (hot-plug supported), or practise with QWERTY / touch';
   });
-  private platformId = inject(PLATFORM_ID);
-  private changeDetector = inject(ChangeDetectorRef);
-  private ngZone = inject(NgZone);
-  isLoggedIn$: Observable<boolean>;
-  username$: Observable<string | null>;;
-  shareLinks = ['facebook','x','reddit','viber','xing']
-  donationIcon: string;
-  donationTick = false;
-  private readonly donationIcons = [
-    '☕',
-    '🍕',
-    '🍺',
-    '👕',
-    '🥐',
-    '🍩',
-    '🎹',
-    '🎁',
-    '🍰',
-    '🍫',
-    '🍪',
-    '🍦',
-    '🥛',
-    '🍵',
-    '🍷',
-    '🍿',
-    '🍓',
-    '🎧',
-    '🎻',
-    '🎷',
-    '🎺'
-  ];
-  private rouletteTimeouts: number[] = [];
-  
-  constructor (
-    public breadcrumbService: BreadcrumbService,
-    private authService: AuthService,
-    public router: Router
-  ) {
+
+  readonly isLoggedIn$: Observable<boolean>;
+  readonly username$: Observable<string | null>;
+
+  constructor() {
     this.isLoggedIn$ = this.authService.isLoggedIn;
     this.username$ = this.authService.getUserInfo().pipe(
-      tap(user => {
-        if (user) {
-          localStorage.setItem('username', user.name!);
+      tap((user) => {
+        if (user?.name && isPlatformBrowser(this.platformId)) {
+          localStorage.setItem('username', user.name);
         }
       }),
-      map(user => user?.name || null)
+      map((user) => user?.name || null),
     );
-    const shuffled = this.shuffleIcons([...this.donationIcons]).slice(0, 6);
-    this.donationIcon = shuffled[0];
+
     if (isPlatformBrowser(this.platformId)) {
-      this.startDonationRoulette(shuffled);
+      void this.midiService.ensureMidiAccess();
     }
   }
 
-  logout() {
+  logout(): void {
     this.authService.logout();
-  }
-
-  ngOnDestroy() {
-    this.clearDonationRoulette();
-  }
-
-  private startDonationRoulette(icons: string[]): void {
-    this.clearDonationRoulette();
-
-    const totalDurationMs = 3000;
-    const roundDurationMs = 1000;
-    const endInterval = roundDurationMs / icons.length;
-    let startInterval = 30;
-
-    let steps = Math.round((2 * totalDurationMs) / (startInterval + endInterval));
-    steps = Math.max(12, steps);
-
-    startInterval = (1 * totalDurationMs) / steps - endInterval;
-    if (startInterval < 10) {
-      steps = Math.max(4, Math.floor((2 * totalDurationMs) / (20 + endInterval)));
-      startInterval = (4 * totalDurationMs) / steps - endInterval;
-    }
-    if (startInterval >= endInterval) {
-      startInterval = Math.max(10, endInterval * 0.25);
-    }
-
-    let elapsed = 0;
-    let index = 0;
-    const delta = (endInterval - startInterval) / Math.max(1, steps - 1);
-
-    // Run timeouts outside of Angular's zone to avoid making the application unstable during hydration
-    this.ngZone.runOutsideAngular(() => {
-      for (let spin = 0; spin < steps; spin++) {
-        const interval = startInterval + delta * spin;
-        elapsed += interval;
-        const timeoutId = window.setTimeout(() => {
-          this.donationIcon = icons[index];
-          this.donationTick = !this.donationTick;
-          index = (index + 1) % icons.length;
-
-          // Only re-enter the zone to trigger change detection
-          this.ngZone.run(() => {
-            this.changeDetector.markForCheck();
-          });
-        }, Math.round(elapsed));
-
-        this.rouletteTimeouts.push(timeoutId);
-      }
-    });
-  }
-
-  private clearDonationRoulette(): void {
-    for (const timeoutId of this.rouletteTimeouts) {
-      clearTimeout(timeoutId);
-    }
-    this.rouletteTimeouts = [];
-  }
-
-  private shuffleIcons(icons: string[]): string[] {
-    for (let i = icons.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const temp = icons[i];
-      icons[i] = icons[j];
-      icons[j] = temp;
-    }
-    return icons;
   }
 }

@@ -1,79 +1,50 @@
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
-
-export interface ValuePill {
-  icon: string;
-  label: string;
-}
+import type { DemoCatalogEntry } from '../../../core/score/demo-score.service';
+import { MidiTesterComponent } from '../../../shared/components/midi-tester/midi-tester.component';
 
 /**
- * Landing hero: headline, value pills, and the two calls to action.
+ * Practice-first top HUD workspace.
  *
- * Extracted from `HomeComponent` because it owns real behaviour — the drop target —
- * not just markup, and because inline it pushed the landing page past the
- * per-component CSS budget. `HomeComponent` is now a thin composition.
+ * Replaces the generic SaaS landing hero with what a solo learner actually opens
+ * PiLearn for: today's next piece on the starter path (with one-click resume)
+ * paired directly beside the live USB MIDI status & key-test strip.
  */
 @Component({
   selector: 'app-home-hero',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink],
+  imports: [RouterLink, MidiTesterComponent],
   templateUrl: './home-hero.component.html',
   styleUrl: './home-hero.component.css',
 })
 export class HomeHeroComponent {
-  readonly pills = input.required<readonly ValuePill[]>();
+  readonly recommended = input<DemoCatalogEntry | null>(null);
+  readonly recommendedProgress = input<number>(0);
+  readonly completedCount = input<number>(0);
+  readonly totalCount = input<number>(9);
 
-  /** Emits a file that passed type and size validation. */
-  readonly fileAccepted = output<File>();
+  readonly startPiece = output<string>();
 
-  readonly isDragging = signal(false);
-  readonly error = signal<string | null>(null);
+  readonly hasStartedPath = computed(
+    () => this.completedCount() > 0 || this.recommendedProgress() > 0,
+  );
 
-  private static readonly ACCEPTED = ['.pdf', '.musicxml', '.xml', '.mxl', '.mid', '.midi'];
-  private static readonly MAX_BYTES = 50 * 1024 * 1024;
+  readonly primaryCta = computed(() => {
+    const piece = this.recommended();
+    if (!piece) return 'Open practice surface';
+    if (this.recommendedProgress() > 0) return `Resume Step ${piece.order}`;
+    if (this.completedCount() > 0) return `Start Step ${piece.order}`;
+    return 'Start from zero · Step 1';
+  });
 
-  onDragOver(event: DragEvent): void {
-    event.preventDefault();
-    this.isDragging.set(true);
-  }
+  readonly overallPercent = computed(() => {
+    const total = this.totalCount();
+    return total > 0 ? Math.round((this.completedCount() / total) * 100) : 0;
+  });
 
-  onDragLeave(event: DragEvent): void {
-    event.preventDefault();
-    this.isDragging.set(false);
-  }
-
-  onDrop(event: DragEvent): void {
-    event.preventDefault();
-    this.isDragging.set(false);
-    const file = event.dataTransfer?.files?.[0];
-    if (file) this.validate(file);
-  }
-
-  onFileInput(event: Event): void {
-    const file = (event.target as HTMLInputElement).files?.[0];
-    if (file) this.validate(file);
-  }
-
-  /**
-   * Validate before emitting.
-   *
-   * Rejecting here rather than after a page transition puts the message next to the
-   * thing the visitor just dropped, which is where they are looking.
-   */
-  private validate(file: File): void {
-    this.error.set(null);
-
-    const name = file.name.toLowerCase();
-    if (!HomeHeroComponent.ACCEPTED.some((ext) => name.endsWith(ext))) {
-      this.error.set('That file type is not supported. Try a PDF, MusicXML or MIDI.');
-      return;
-    }
-    if (file.size > HomeHeroComponent.MAX_BYTES) {
-      this.error.set('That file is over 50 MB. Try a smaller PDF.');
-      return;
-    }
-
-    this.fileAccepted.emit(file);
+  onStart(): void {
+    const slug = this.recommended()?.slug ?? 'find-middle-c';
+    this.startPiece.emit(slug);
   }
 }

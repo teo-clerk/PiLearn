@@ -3,60 +3,119 @@
     <app-skill-onboarding (done)="onOnboardingDone()" />
   }
 
-  <!-- ── Hero ─────────────────────────────────────────────────────────────── -->
-  <app-home-hero [pills]="pills" (fileAccepted)="onFileAccepted($event)" />
+  <!-- ── Top Practice HUD: Today's piece + USB MIDI hardware check ──────── -->
+  <app-home-hero
+    [recommended]="recommended()"
+    [recommendedProgress]="recommendedProgress()"
+    [completedCount]="completedCount()"
+    [totalCount]="catalog().length || 9"
+    (startPiece)="practice($event)"
+  />
 
-  <!-- ── How it works ─────────────────────────────────────────────────────── -->
-  <section class="section" aria-labelledby="how-heading">
-    <header class="section__header">
-      <h2 id="how-heading" class="section__title">How it works</h2>
-      <p class="section__lede">
-        Four stages, in the order a teacher would give them to you.
-      </p>
-    </header>
+  <!-- ── Phase 1: Ordered Zero-to-Songs Starter Path ────────────────────── -->
+  @if (starterPieces().length > 0) {
+    <section class="path-section" aria-labelledby="starter-heading">
+      <header class="path-section__head">
+        <div>
+          <p class="path-section__kicker">Phase 1 · Zero to First Songs</p>
+          <h2 id="starter-heading" class="path-section__title">Ordered Starter Path</h2>
+          <p class="path-section__lede">
+            Start with right-hand orientation on Middle C, build steady melodies, then bring in
+            the left hand step by step. Works offline with no backend required.
+          </p>
+        </div>
 
-    <ol class="steps">
-      @for (step of steps; track step.index) {
-        <li class="step">
-          <div class="step__marker">
-            <span class="step__icon" aria-hidden="true">{{ step.icon }}</span>
-            <span class="step__number">{{ step.index }}</span>
-          </div>
-          <h3 class="step__title">{{ step.title }}</h3>
-          <p class="step__body">{{ step.body }}</p>
-        </li>
-      }
-    </ol>
-  </section>
-
-  <!-- ── Demo shelf ───────────────────────────────────────────────────────── -->
-  @if (hasDemos()) {
-    <section class="section" aria-labelledby="demos-heading">
-      <header class="section__header">
-        <h2 id="demos-heading" class="section__title">Start with a classic</h2>
-        <p class="section__lede">
-          Public-domain pieces, already transcribed and chunked. One click to practise.
-        </p>
+        @if (hasAnyProgress()) {
+          <button type="button" class="reset-btn" (click)="resetStarterProgress()">
+            Reset local progress
+          </button>
+        }
       </header>
 
-      <div class="shelf">
-        @for (demo of demos(); track demo.slug) {
-          <app-demo-card [demo]="demo" (practice)="practice($event)" />
+      <ol class="track">
+        @for (piece of starterPieces(); track piece.slug) {
+          <li>
+            <app-demo-card
+              [demo]="piece"
+              [progressPercent]="progressFor(piece.slug)"
+              [completed]="isCompleted(piece.slug)"
+              [bestAccuracy]="bestAccuracyFor(piece.slug)"
+              [isRecommended]="recommended()?.slug === piece.slug"
+              (practice)="practice($event)"
+            />
+          </li>
         }
-      </div>
+      </ol>
     </section>
   }
 
-  <!-- ── Closing CTA ──────────────────────────────────────────────────────── -->
-  <section class="closing">
-    <h2 class="closing__title">Bring your own music</h2>
-    <p class="closing__lede">
-      Any PDF, MusicXML or MIDI file. If a page cannot be read cleanly, PiLearn says so
-      instead of handing you a plan built on bars that are not there.
-    </p>
-    <div class="closing__actions">
-      <a class="btn btn--primary" routerLink="/import">Upload sheet music</a>
-      <a class="btn btn--ghost" routerLink="/library">Browse the library</a>
+  <!-- ── Phase 2: Graduation Repertoire ─────────────────────────────────── -->
+  @if (graduationPieces().length > 0) {
+    <section class="path-section path-section--grad" aria-labelledby="grad-heading">
+      <header class="path-section__head">
+        <div>
+          <p class="path-section__kicker">Phase 2 · Graduation Repertoire</p>
+          <h2 id="grad-heading" class="path-section__title">Classical Openings</h2>
+          <p class="path-section__lede">
+            Public-domain piano repertoire already transcribed and chunked for hands-separate to
+            hands-together mastery.
+          </p>
+        </div>
+      </header>
+
+      <ol class="track">
+        @for (piece of graduationPieces(); track piece.slug) {
+          <li>
+            <app-demo-card
+              [demo]="piece"
+              [progressPercent]="progressFor(piece.slug)"
+              [completed]="isCompleted(piece.slug)"
+              [bestAccuracy]="bestAccuracyFor(piece.slug)"
+              [isRecommended]="recommended()?.slug === piece.slug"
+              (practice)="practice($event)"
+            />
+          </li>
+        }
+      </ol>
+    </section>
+  }
+
+  <!-- ── Secondary Utility Row: Bring your own score ────────────────────── -->
+  <section class="utility-section" aria-labelledby="custom-heading">
+    <div class="utility-bar">
+      <div class="utility-bar__copy">
+        <h2 id="custom-heading" class="utility-bar__title">Bring your own sheet music</h2>
+        <p class="utility-bar__body">
+          Drop a PDF, MusicXML, or MIDI file to run the local backend ingestion pipeline, or open
+          scores you have already uploaded.
+        </p>
+      </div>
+
+      <div class="utility-bar__actions">
+        <label
+          class="drop-pill dropzone"
+          [class.drop-pill--active]="isDragging()"
+          (dragover)="onDragOver($event)"
+          (dragleave)="onDragLeave($event)"
+          (drop)="onDrop($event)"
+        >
+          <input
+            type="file"
+            class="drop-pill__input dropzone__input"
+            accept=".pdf,.musicxml,.xml,.mxl,.mid,.midi"
+            (change)="onFileInput($event)"
+          />
+          <span aria-hidden="true">⇪</span>
+          <span>Drop PDF / MusicXML</span>
+        </label>
+
+        <a class="utility-link" routerLink="/library/my-scores">My scores</a>
+        <a class="utility-link" routerLink="/library">Browse library</a>
+      </div>
     </div>
+
+    @if (uploadError(); as msg) {
+      <p class="utility-error" role="alert">{{ msg }}</p>
+    }
   </section>
 </div>

@@ -2,111 +2,324 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import type { DemoCatalogEntry } from '../../../core/score/demo-score.service';
 
 /**
- * One piece on the landing page's demo shelf.
+ * One step on the ordered zero-to-songs piano path.
  *
- * Extracted from `HomeComponent`: the card carries a substantial stylesheet of its own,
- * and inline it pushed the landing page past the per-component CSS budget. It is also
- * the one part of the page that is genuinely repeated.
+ * Designed as a crisp, dense HUD track item rather than a generic marketing card:
+ * step number, status indicator, piece title & honest provenance tag, hands
+ * progression (`RH only` or `RH → LH → Both`), tempo, what it teaches, local
+ * progress bar, and a single direct action.
  */
 @Component({
   selector: 'app-demo-card',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <article class="card">
-      <div class="card__head">
-        <h3 class="card__title">{{ demo().title }}</h3>
-        <p class="card__composer">{{ demo().composer }}</p>
+    <article
+      class="row"
+      [class.row--next]="isRecommended()"
+      [class.row--done]="completed()"
+    >
+      <div class="row__step" aria-hidden="true">
+        @if (completed()) {
+          <span class="step-badge step-badge--done">✓</span>
+        } @else {
+          <span class="step-badge" [class.step-badge--next]="isRecommended()">
+            {{ demo().order }}
+          </span>
+        }
       </div>
 
-      <dl class="meta">
-        <div><dt>Bars</dt><dd>{{ demo().measures }}</dd></div>
-        <div><dt>Chunks</dt><dd>{{ demo().chunks }}</dd></div>
-        <div><dt>Key</dt><dd>{{ demo().keySignature }}</dd></div>
-        <div><dt>Tempo</dt><dd>{{ demo().tempoBpm }} bpm</dd></div>
-      </dl>
+      <div class="row__body">
+        <div class="row__top">
+          <span class="row__level">{{ demo().levelLabel }}</span>
+          <span class="chip chip--hands">{{ demo().handsPath }}</span>
+          <span class="chip" [class.chip--exercise]="demo().kind === 'exercise'">
+            {{ demo().kind === 'exercise' ? 'Exercise' : 'Public domain' }}
+          </span>
+        </div>
 
-      <div class="tags">
-        <span class="tag" [class]="'tag ' + difficultyClass()">{{ difficultyLabel() }}</span>
-        <span class="tag tag--time">{{ estimate() }}</span>
+        <h3 class="row__title">
+          {{ demo().title }}
+          <span class="row__composer">· {{ demo().composer }}</span>
+        </h3>
+
+        <p class="row__teaches">{{ demo().teaches }}</p>
+
+        <div class="row__meta">
+          <span>{{ demo().measures }} bars</span>
+          <span>{{ demo().keySignature }}</span>
+          <span>{{ demo().tempoBpm }} bpm</span>
+          <span>~{{ demo().estimatedMinutes }} min</span>
+          @if (bestAccuracyPercent(); as best) {
+            <span class="meta-acc">Best {{ best }}%</span>
+          }
+        </div>
       </div>
 
-      <button type="button" class="play" (click)="practice.emit(demo().slug)">
-        Practice now
-      </button>
+      <div class="row__action">
+        @if (progressPercent() > 0 && !completed()) {
+          <div class="mini-progress" [attr.aria-label]="progressPercent() + '% complete'">
+            <div class="mini-progress__track">
+              <div class="mini-progress__fill" [style.width.%]="progressPercent()"></div>
+            </div>
+            <span class="mini-progress__val">{{ progressPercent() }}%</span>
+          </div>
+        } @else if (completed()) {
+          <span class="done-label">Completed</span>
+        }
+
+        <button
+          type="button"
+          class="cta"
+          [class.cta--primary]="isRecommended()"
+          (click)="practice.emit(demo().slug)"
+        >
+          {{ ctaLabel() }}
+        </button>
+      </div>
     </article>
   `,
   styles: [
     `
-      :host { display: block; height: 100%; }
+      :host { display: block; }
 
-      .card {
-        display: flex; flex-direction: column; gap: 0.85rem; height: 100%;
-        padding: 1.2rem;
-        border: 1px solid #252a32;
+      .row {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 1rem 1.15rem;
+        padding: 1rem 1.2rem;
+        border: 1px solid var(--color-border, #232b3d);
         border-radius: 14px;
-        background: #14171c;
-        transition: border-color 140ms, transform 140ms;
+        background: var(--color-surface, #0e121b);
+        transition: border-color 140ms ease, background-color 140ms ease;
       }
-      .card:hover { border-color: #3f3f9a; transform: translateY(-2px); }
 
-      .card__title { margin: 0 0 0.15rem; font-size: 1rem; line-height: 1.3; color: #edeff2; }
-      .card__composer { margin: 0; font-size: 0.78rem; color: #98a0ac; }
-
-      .meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.4rem 0.8rem; margin: 0; }
-      .meta div { display: flex; justify-content: space-between; gap: 0.5rem; }
-      .meta dt { font-size: 0.72rem; color: #98a0ac; }
-      .meta dd { margin: 0; font-size: 0.72rem; color: #edeff2; font-variant-numeric: tabular-nums; }
-
-      .tags { display: flex; gap: 0.35rem; flex-wrap: wrap; }
-      .tag {
-        padding: 0.15rem 0.5rem; border-radius: 999px;
-        font-size: 0.68rem; font-weight: 600;
-        background: #191d23; color: #98a0ac;
+      .row:hover {
+        border-color: var(--color-border-strong, #37435e);
+        background: var(--color-surface-raised, #161c2a);
       }
-      .tag--beginner { background: rgb(34 197 94 / 16%); color: #86efac; }
-      .tag--easy { background: rgb(59 130 246 / 16%); color: #93c5fd; }
-      .tag--intermediate { background: rgb(234 179 8 / 16%); color: #fde047; }
-      .tag--advanced { background: rgb(239 68 68 / 16%); color: #fca5a5; }
 
-      .play {
-        margin-top: auto;
-        padding: 0.6rem 1rem;
-        border: 1px solid rgb(99 102 241 / 40%);
+      .row--next {
+        border-color: color-mix(in srgb, var(--color-accent, #8b5cf6) 65%, var(--color-border, #232b3d));
+        box-shadow: inset 3px 0 0 var(--color-cyan, #22d3ee);
+      }
+
+      .row--done {
+        border-color: color-mix(in srgb, var(--color-cyan, #22d3ee) 35%, var(--color-border, #232b3d));
+      }
+
+      .step-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2rem;
+        height: 2rem;
         border-radius: 10px;
-        background: rgb(99 102 241 / 16%);
-        color: #edeff2;
-        font-size: 0.85rem; font-weight: 600; cursor: pointer;
-        transition: background 140ms;
+        border: 1px solid var(--color-border, #232b3d);
+        background: var(--color-surface-sunken, #07090f);
+        color: var(--color-text-muted, #94a3b8);
+        font-family: var(--font-mono, monospace);
+        font-size: 0.82rem;
+        font-weight: 700;
       }
-      .play:hover { background: rgb(99 102 241 / 28%); }
 
-      @media (max-width: 720px) { .meta { grid-template-columns: 1fr; } }
+      .step-badge--next {
+        border-color: var(--color-accent, #8b5cf6);
+        background: rgb(139 92 246 / 18%);
+        color: var(--color-accent-strong, #a78bfa);
+      }
+
+      .step-badge--done {
+        border-color: var(--color-cyan, #22d3ee);
+        background: rgb(34 211 238 / 14%);
+        color: var(--color-cyan-strong, #67e8f9);
+      }
+
+      .row__body {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+        min-width: 0;
+      }
+
+      .row__top {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+
+      .row__level {
+        font-family: var(--font-mono, monospace);
+        font-size: 0.68rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--color-cyan, #22d3ee);
+      }
+
+      .chip {
+        padding: 0.1rem 0.48rem;
+        border-radius: 999px;
+        border: 1px solid var(--color-border, #232b3d);
+        background: var(--color-surface-sunken, #07090f);
+        color: var(--color-text-muted, #94a3b8);
+        font-size: 0.67rem;
+        font-weight: 600;
+      }
+
+      .chip--hands {
+        border-color: color-mix(in srgb, var(--color-accent, #8b5cf6) 45%, transparent);
+        color: var(--color-accent-strong, #a78bfa);
+      }
+
+      .chip--exercise {
+        color: var(--color-cyan-strong, #67e8f9);
+      }
+
+      .row__title {
+        margin: 0;
+        font-size: 1.02rem;
+        font-weight: 650;
+        color: var(--color-text, #f1f5f9);
+        line-height: 1.3;
+      }
+
+      .row__composer {
+        font-weight: 400;
+        font-size: 0.84rem;
+        color: var(--color-text-faint, #64748b);
+      }
+
+      .row__teaches {
+        margin: 0;
+        font-size: 0.82rem;
+        line-height: 1.45;
+        color: var(--color-text-muted, #94a3b8);
+      }
+
+      .row__meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem 0.9rem;
+        margin-top: 0.15rem;
+        font-family: var(--font-mono, monospace);
+        font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
+        color: var(--color-text-faint, #64748b);
+      }
+
+      .meta-acc {
+        color: var(--color-cyan-strong, #67e8f9);
+      }
+
+      .row__action {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0.45rem;
+        flex: none;
+      }
+
+      .mini-progress {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+      }
+
+      .mini-progress__track {
+        width: 4.5rem;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--color-surface-sunken, #07090f);
+        overflow: hidden;
+      }
+
+      .mini-progress__fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--color-cyan, #22d3ee);
+      }
+
+      .mini-progress__val,
+      .done-label {
+        font-family: var(--font-mono, monospace);
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--color-cyan-strong, #67e8f9);
+      }
+
+      .cta {
+        padding: 0.52rem 1rem;
+        border: 1px solid var(--color-border-strong, #37435e);
+        border-radius: 9px;
+        background: var(--color-surface-raised, #161c2a);
+        color: var(--color-text, #f1f5f9);
+        font-size: 0.82rem;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .cta:hover {
+        border-color: var(--color-cyan, #22d3ee);
+        color: var(--color-cyan-strong, #67e8f9);
+      }
+
+      .cta--primary {
+        border-color: var(--color-accent, #8b5cf6);
+        background: var(--color-accent, #8b5cf6);
+        color: #fff;
+      }
+
+      .cta--primary:hover {
+        background: var(--color-accent-strong, #a78bfa);
+        border-color: var(--color-accent-strong, #a78bfa);
+        color: var(--color-accent-contrast, #090612);
+      }
+
+      .cta:focus-visible {
+        outline: 2px solid var(--color-cyan, #22d3ee);
+        outline-offset: 2px;
+      }
+
+      @media (max-width: 760px) {
+        .row {
+          grid-template-columns: auto minmax(0, 1fr);
+        }
+        .row__action {
+          grid-column: 1 / -1;
+          flex-direction: row;
+          justify-content: space-between;
+          align-items: center;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
-        .card, .play { transition: none; }
-        .card:hover { transform: none; }
+        .row, .cta { transition: none; }
       }
     `,
   ],
 })
 export class DemoCardComponent {
   readonly demo = input.required<DemoCatalogEntry>();
+  readonly progressPercent = input<number>(0);
+  readonly completed = input<boolean>(false);
+  readonly bestAccuracy = input<number | null>(null);
+  readonly isRecommended = input<boolean>(false);
+
   readonly practice = output<string>();
 
-  /** Grades are 0..8, RCM-like, from the difficulty analyser. */
-  readonly difficultyLabel = computed(() => {
-    const grade = this.demo().grade;
-    if (grade < 2) return 'Beginner';
-    if (grade < 4) return 'Easy';
-    if (grade < 6) return 'Intermediate';
-    return 'Advanced';
+  readonly bestAccuracyPercent = computed(() => {
+    const acc = this.bestAccuracy();
+    return acc === null ? null : Math.round(acc * 100);
   });
 
-  readonly difficultyClass = computed(() => `tag--${this.difficultyLabel().toLowerCase()}`);
-
-  readonly estimate = computed(() => {
-    const minutes = this.demo().estimatedMinutes;
-    if (minutes < 60) return `~${minutes} min`;
-    return `~${Math.round((minutes / 60) * 10) / 10} h`;
+  readonly ctaLabel = computed(() => {
+    if (this.completed()) return 'Replay';
+    if (this.progressPercent() > 0) return 'Resume';
+    return this.isRecommended() ? 'Start now →' : 'Practice';
   });
 }

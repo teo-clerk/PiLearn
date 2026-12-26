@@ -1,59 +1,82 @@
-<section class="hero">
-  <div class="hero__glow" aria-hidden="true"></div>
+<section class="hud-hero" aria-labelledby="hero-heading">
+  <div class="hud-hero__grid">
+    <!-- Left: Continue Path / Today's piece -->
+    <div class="focus-panel">
+      <div class="focus-panel__eyebrow">
+        <span class="dot" aria-hidden="true"></span>
+        <span>{{ hasStartedPath() ? 'Continue your path' : 'Zero to songs · solo local path' }}</span>
+        <span class="path-counter">{{ completedCount() }}/{{ totalCount() }} done</span>
+      </div>
 
-  <div class="hero__content">
-    <p class="hero__eyebrow">Sheet music → practice plan</p>
+      @if (recommended(); as piece) {
+        <h1 id="hero-heading" class="focus-panel__title">{{ piece.title }}</h1>
 
-    <h1 class="hero__title">
-      Learn any piano piece<br />
-      <span class="hero__title-accent">step by step</span>, from raw sheet music
-    </h1>
+        <p class="focus-panel__teaches">{{ piece.teaches }}</p>
 
-    <p class="hero__lede">
-      Upload a PDF. PiLearn reads the notation, works out where the hard bars are, and
-      builds you a plan — hands separate, phrase-sized chunks, tempo climbing as you
-      get it clean.
-    </p>
+        <dl class="focus-panel__specs">
+          <div class="spec">
+            <dt>Stage</dt>
+            <dd>{{ piece.levelLabel }}</dd>
+          </div>
+          <div class="spec">
+            <dt>Hands</dt>
+            <dd>{{ piece.handsPath }}</dd>
+          </div>
+          <div class="spec">
+            <dt>Target</dt>
+            <dd>{{ piece.tempoBpm }} bpm · {{ piece.keySignature }}</dd>
+          </div>
+          <div class="spec">
+            <dt>Length</dt>
+            <dd>{{ piece.measures }} bars · ~{{ piece.estimatedMinutes }} min</dd>
+          </div>
+        </dl>
 
-    <ul class="pills" aria-label="What PiLearn does">
-      @for (pill of pills(); track pill.label) {
-        <li class="pill">
-          <span class="pill__icon" aria-hidden="true">{{ pill.icon }}</span>
-          {{ pill.label }}
-        </li>
+        @if (recommendedProgress() > 0) {
+          <div class="resume-bar" aria-label="Piece progress">
+            <div class="resume-bar__track">
+              <div class="resume-bar__fill" [style.width.%]="recommendedProgress()"></div>
+            </div>
+            <span class="resume-bar__text">{{ recommendedProgress() }}% cleared</span>
+          </div>
+        }
+      } @else {
+        <h1 id="hero-heading" class="focus-panel__title">Plug in your piano and play</h1>
+        <p class="focus-panel__teaches">
+          Follow the ordered starter path from finding Middle C to two-hand repertoire with
+          live note and timing feedback.
+        </p>
       }
-    </ul>
 
-    <div class="hero__actions">
-      <a class="btn btn--primary" routerLink="/practice/demo">
-        Try the interactive demo
-        <span class="btn__hint">no sign-up, no upload</span>
-      </a>
+      <div class="focus-panel__actions">
+        <button type="button" class="btn-start" (click)="onStart()">
+          <span>{{ primaryCta() }}</span>
+          <span class="btn-start__arrow" aria-hidden="true">→</span>
+        </button>
 
-      <!-- Drop target sits in the hero so the second action needs no navigation -->
-      <label
-        class="dropzone"
-        [class.dropzone--active]="isDragging()"
-        (dragover)="onDragOver($event)"
-        (dragleave)="onDragLeave($event)"
-        (drop)="onDrop($event)"
-      >
-        <input
-          type="file"
-          class="dropzone__input"
-          accept=".pdf,.musicxml,.xml,.mxl,.mid,.midi"
-          (change)="onFileInput($event)"
-        />
-        <span class="dropzone__icon" aria-hidden="true">⇪</span>
-        <span class="dropzone__text">
-          <strong>Upload sheet music</strong>
-          <span class="dropzone__hint">Drop a PDF here, or click to browse</span>
-        </span>
-      </label>
+        <a class="btn-ghost" routerLink="/practice/demo">
+          Open sandbox
+        </a>
+      </div>
     </div>
 
-    @if (error(); as message) {
-      <p class="hero__error" role="alert">{{ message }}</p>
-    }
+    <!-- Right: Live USB MIDI status + play-any-key tester -->
+    <div class="midi-column">
+      <div class="midi-column__head">
+        <span class="midi-column__kicker">Hardware check</span>
+        <span class="midi-column__hint">USB MIDI · QWERTY · Touch</span>
+      </div>
+      <app-midi-tester />
+
+      <div class="path-meter">
+        <div class="path-meter__row">
+          <span class="path-meter__label">Path completion</span>
+          <span class="path-meter__val">{{ overallPercent() }}%</span>
+        </div>
+        <div class="path-meter__track">
+          <div class="path-meter__fill" [style.width.%]="overallPercent()"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </section>

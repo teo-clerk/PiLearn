@@ -2,31 +2,39 @@
   <!-- ── Header ─────────────────────────────────────────────────────────── -->
   <header class="header" role="banner">
     <div class="header__inner">
-      <a routerLink="/" class="brand" title="PiLearn home">
+      <a routerLink="/" class="brand" title="PiLearn starter path">
         <span class="brand__mark" aria-hidden="true"></span>
         <span class="brand__name">PiLearn</span>
+        <span class="brand__tag">LOCAL HUD</span>
       </a>
 
       <nav class="nav" aria-label="Main">
-        <a routerLink="/library" routerLinkActive="nav__link--active" class="nav__link">
-          Explore scores
+        <a
+          routerLink="/"
+          routerLinkActive="nav__link--active"
+          [routerLinkActiveOptions]="{ exact: true }"
+          class="nav__link"
+        >
+          Starter path
+        </a>
+        <a routerLink="/practice/find-middle-c" routerLinkActive="nav__link--active" class="nav__link">
+          Practice
         </a>
         <a routerLink="/import" routerLinkActive="nav__link--active" class="nav__link">
-          Upload PDF
+          Upload score
         </a>
-        <a routerLink="/practice/demo" routerLinkActive="nav__link--active" class="nav__link">
-          Practice sandbox
+        <a routerLink="/library" routerLinkActive="nav__link--active" class="nav__link">
+          Library
         </a>
       </nav>
 
       <div class="header__actions">
-        <!-- MIDI status. Reports the real capability, not a guess: browsers without
-             WebMIDI say so rather than sitting permanently on "not connected". -->
         <span
           class="midi"
-          [class.midi--on]="midiConnected()"
-          [class.midi--unsupported]="!midiSupported()"
+          [class]="midiStatusClass()"
           [title]="midiTitle()"
+          role="status"
+          aria-live="polite"
         >
           <span class="midi__dot" aria-hidden="true"></span>
           <span class="midi__text">{{ midiLabel() }}</span>
@@ -36,13 +44,10 @@
           <a routerLink="/account/home" class="nav__link nav__link--account">
             {{ username$ | async }}
           </a>
-        } @else if (router.url !== '/account/login') {
-          <a routerLink="/account/login" class="btn btn--login">Log in</a>
         }
       </div>
     </div>
 
-    <!-- Breadcrumbs sit on their own row so the nav never reflows as they grow -->
     @if (breadcrumbService.items$ | async; as crumbs) {
       @if (crumbs.length > 0) {
         <nav class="crumbs" aria-label="Breadcrumb">
@@ -67,24 +72,14 @@
   <!-- ── Footer ─────────────────────────────────────────────────────────── -->
   <footer class="footer" role="contentinfo">
     <div class="footer__inner">
-      <span class="footer__brand">PiLearn</span>
+      <span class="footer__brand">PiLearn · Solo local piano trainer</span>
 
       <nav class="footer__links" aria-label="Footer">
+        <a routerLink="/practice/demo" class="footer__link">Sandbox</a>
+        <a routerLink="/library/my-scores" class="footer__link">My scores</a>
         <a routerLink="/legal" class="footer__link">Legal</a>
         <a routerLink="/privacy" class="footer__link">Privacy</a>
         <a routerLink="/terms" class="footer__link">Terms</a>
-        <a
-          href="https://github.com/piano-ml/piano-ml"
-          class="footer__link"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Source</a>
-        <a
-          href="https://github.com/piano-ml/piano-ml/issues"
-          class="footer__link"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Report an issue</a>
       </nav>
 
       <span class="footer__version">{{ version.commit }}</span>
