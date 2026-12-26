@@ -2,42 +2,68 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { type Observable, forkJoin, map, shareReplay } from 'rxjs';
 import type { PracticeBundle } from './score-document.service';
-import type { Roadmap, RoadmapChunk, RoadmapStage, ScoreDocument } from './score-document.model';
+import type {
+  Hand,
+  Roadmap,
+  RoadmapChunk,
+  RoadmapStage,
+  ScoreDocument,
+} from './score-document.model';
 
-/** Default demo when the route is just `/practice/demo`. */
+/** Default sandbox piece when the route is `/practice/demo`. */
 export const DEMO_SCORE_ID = 'demo';
 
-/** Every id served from assets rather than the API. */
-const DEMO_SLUGS = ['demo', 'bach-prelude-c', 'fur-elise', 'gymnopedie-1'] as const;
+/** First piece on the zero-to-songs solo starter path. */
+export const FIRST_STARTER_SLUG = 'find-middle-c';
+
+/** Every id served from local assets rather than the backend API. */
+export const DEMO_SLUGS = [
+  'find-middle-c',
+  'hot-cross-buns',
+  'mary-had-a-little-lamb',
+  'au-clair-de-la-lune',
+  'lightly-row',
+  'ode-to-joy',
+  'gymnopedie-1',
+  'fur-elise',
+  'bach-prelude-c',
+  'demo',
+] as const;
+
 export type DemoSlug = (typeof DEMO_SLUGS)[number];
 
-/** A demo piece as advertised on the landing page. */
+/** One piece on the built-in zero-to-songs starter path. */
 export interface DemoCatalogEntry {
   slug: DemoSlug;
+  order: number;
   title: string;
   composer: string;
+  kind: 'exercise' | 'public-domain';
+  section: 'starter' | 'graduation';
+  level: number;
+  levelLabel: string;
+  hands: 'RH' | 'BOTH';
+  handsPath: string;
   measures: number;
   chunks: number;
-  /** 0..8, from the difficulty analyser. */
+  /** 0..8, from the worker difficulty analyser. */
   grade: number;
   tempoBpm: number;
   keySignature: string;
   estimatedMinutes: number;
+  teaches: string;
+  nextSlug: DemoSlug | null;
 }
 
 /**
- * Serves a prebuilt score so the practice surface can be exercised with no backend,
+ * Serves prebuilt starter & graduation scores directly from assets so the learner
+ * can plug in a USB MIDI piano and practise from zero to songs with no backend,
  * no database and no OMR pipeline.
  *
- * The document was produced by the real `document_builder`, not hand-written, so what
- * the browser renders is genuinely representative: 16 bars, four chunks, a phrase
- * boundary at the bar-8 rest, accidentals in the second half so chunk difficulty
- * differs, and a held final chord for testing loop-boundary note-offs.
- *
- * The roadmap is generated here rather than fetched, because `RoadmapService` lives in
- * the Java backend and requiring it would defeat the point of the demo. The ladder
- * mirrors `RoadmapService.buildChunk` — if the two drift, the demo stops being
- * representative, so they are kept deliberately close.
+ * Every `.document.json` was produced by the real `pilearn_worker` `ScoreDocumentBuilder`.
+ * The roadmap ladder is generated client-side per chunk, respecting the actual hands
+ * present in each chunk (RH-only starter pieces stay RH-only; two-hand pieces step
+ * clearly through RH → LH → RH with guide → Both wait-for-me → Both in tempo).
  */
 @Injectable({ providedIn: 'root' })
 export class DemoScoreService {
@@ -49,12 +75,21 @@ export class DemoScoreService {
     return DEMO_SLUGS.includes(scoreId as DemoSlug);
   }
 
-  /** The demo shelf shown on the landing page. */
+  /** Ordered zero-to-songs starter path shown on the home workspace. */
   catalog(): Observable<DemoCatalogEntry[]> {
     this.catalogCache ??= this.http
       .get<DemoCatalogEntry[]>('assets/demo/catalog.json')
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+      .pipe(
+        map((entries) => [...entries].sort((a, b) => a.order - b.order)),
+        shareReplay({ bufferSize: 1, refCount: false }),
+      );
     return this.catalogCache;
+  }
+
+  entryFor(slug: string): Observable<DemoCatalogEntry | null> {
+    return this.catalog().pipe(
+      map((entries) => entries.find((entry) => entry.slug === slug) ?? null),
+    );
   }
 
   load(slug: string = DEMO_SCORE_ID): Observable<PracticeBundle> {
@@ -80,12 +115,28 @@ export class DemoScoreService {
     return bundle;
   }
 
-  /** Mirrors the stage ladder in `RoadmapService` (PRODUCT_SPEC §5.2). */
-  private buildRoadmap(document: ScoreDocument, slug: string): Roadmap {
-    const targetTempo = document.meta.target_tempo_bpm;
+  /**
+   * Build a beginner-friendly stage ladder for a bundled score.
+   *
+   * Inspects the actual hands used in each chunk so right-hand-only exercises never
+   * ask for empty left-hand stages, and two-hand pieces walk visibly from hands
+   * separate (with guide accompaniment) into wait-for-me hands together and tempo ramp.
+   */
+  buildRoadmap(document: ScoreDocument, slug: string): Roadmap {
+    const targetTempo = Math.max(40, document.meta.target_tempo_bpm || 72);
+    const globalGrade = document.difficulty?.global_grade ?? 1.5;
+    const isBeginnerPiece = globalGrade < 2.8;
+
     const chunks: RoadmapChunk[] = document.chunks.map((chunk) => {
-      const startPct = Math.min(0.85, Math.max(0.45, 1 - 0.06 * chunk.difficulty));
-      const startTempo = this.toGrid(targetTempo * startPct);
+      const hands = this.handsInChunk(document, chunk.start_measure, chunk.end_measure);
+      const hasRight = hands.has('RIGHT');
+      const hasLeft = hands.has('LEFT');
+      const startPct = isBeginnerPiece
+        ? 0.75
+        : Math.min(0.85, Math.max(0.5, 1 - 0.06 * chunk.difficulty));
+      const startTempo = Math.max(40, this.toGrid(targetTempo * startPct));
+      const target = Math.max(startTempo, this.toGrid(targetTempo));
+
       const stages: RoadmapStage[] = [];
       let ordinal = 0;
 
@@ -97,19 +148,17 @@ export class DemoScoreService {
         rms: number,
         runs: number,
         goal: string,
-        label = '',
+        label: string,
+        options: { showNoteNames?: boolean; guideOpposingHand?: boolean } = {},
       ): RoadmapStage => ({
         ordinal: ordinal++,
         handMode,
         tempoBpm,
         mode,
         useMetronome: mode !== 'WAIT' && mode !== 'RHYTHM',
-        // The demo score stands in for an already-ingested piece, so it mirrors the
-        // INTERMEDIATE ladder the backend builds: no beginner aids.
-        showNoteNames: false,
-        guideOpposingHand: false,
-        label: label || `${handMode} · ${tempoBpm} bpm`,
-        // The same sentences `StageLadderBuilder` emits for these stages.
+        showNoteNames: options.showNoteNames ?? false,
+        guideOpposingHand: options.guideOpposingHand ?? false,
+        label,
         goal,
         criterion: {
           minPitchAccuracy: accuracy,
@@ -120,28 +169,153 @@ export class DemoScoreService {
         estimatedMinutes: Math.max(2, Math.ceil((chunk.measure_count * 4 * runs * 2.5) / 60)),
       });
 
-      stages.push(stage('RIGHT', startTempo, 'WAIT', 0.95, 0, 2,
-        'Play the right-hand notes one at a time; the app waits for each.'));
-      stages.push(stage('LEFT', startTempo, 'WAIT', 0.95, 0, 2,
-        'Play the left-hand notes one at a time; the app waits for each.'));
-      stages.push(stage('BOTH', startTempo, 'WAIT', 0.95, 0, 2,
-        'Play both hands together; the app waits for each note.'));
-      stages.push(stage('BOTH', startTempo, 'FLOW', 0.92, 120, 3,
-        'Play both hands in time with the click at the starting tempo.'));
-
-      let rung = startTempo;
-      const target = this.toGrid(targetTempo);
-      while (rung < target) {
-        rung = Math.max(rung + 5, this.toGrid(rung * 1.1));
-        const capped = Math.min(rung, target);
-        const isFinal = capped >= target;
+      if (hasRight && !hasLeft) {
+        // Right-hand-only starter piece: note discovery -> steady tempo -> full tempo.
         stages.push(
-          stage('BOTH', capped, 'FLOW', isFinal ? 0.95 : 0.9, isFinal ? 80 : 100, 1,
-            isFinal
-              ? 'Play both hands at full tempo.'
-              : `Play both hands in time with the click at ${capped} bpm.`),
+          stage(
+            'RIGHT',
+            startTempo,
+            'WAIT',
+            0.95,
+            0,
+            1,
+            'Find each right-hand note at your own pace — PiLearn waits on every key.',
+            'Right hand · Wait-for-Me',
+            { showNoteNames: true },
+          ),
         );
-        if (isFinal) break;
+        if (startTempo < target) {
+          stages.push(
+            stage(
+              'RIGHT',
+              startTempo,
+              'FLOW',
+              0.9,
+              140,
+              1,
+              `Play the right hand in time with the click at ${startTempo} bpm.`,
+              `Right hand · ${startTempo} bpm`,
+              { showNoteNames: true },
+            ),
+          );
+        }
+        stages.push(
+          stage(
+            'RIGHT',
+            target,
+            'FLOW',
+            0.95,
+            100,
+            1,
+            `Play the right hand smoothly at full tempo (${target} bpm).`,
+            `Right hand · ${target} bpm`,
+            { showNoteNames: false },
+          ),
+        );
+      } else if (hasLeft && !hasRight) {
+        stages.push(
+          stage(
+            'LEFT',
+            startTempo,
+            'WAIT',
+            0.95,
+            0,
+            1,
+            'Find each left-hand note at your own pace — PiLearn waits on every key.',
+            'Left hand · Wait-for-Me',
+            { showNoteNames: true },
+          ),
+        );
+        stages.push(
+          stage(
+            'LEFT',
+            target,
+            'FLOW',
+            0.95,
+            100,
+            1,
+            `Play the left hand smoothly at full tempo (${target} bpm).`,
+            `Left hand · ${target} bpm`,
+            { showNoteNames: false },
+          ),
+        );
+      } else {
+        // Two-hand progression: RH alone -> LH alone -> Both wait-for-me -> Both tempo ramp.
+        // Ordering keeps stage index 3 as the first FLOW stage for existing E2E specs.
+        stages.push(
+          stage(
+            'RIGHT',
+            startTempo,
+            'WAIT',
+            0.95,
+            0,
+            1,
+            'Learn the right-hand notes first — no clock, PiLearn waits for every key.',
+            'Right hand · Wait-for-Me',
+            { showNoteNames: isBeginnerPiece },
+          ),
+        );
+        stages.push(
+          stage(
+            'LEFT',
+            startTempo,
+            'WAIT',
+            0.95,
+            0,
+            1,
+            'Learn the left-hand bass line on its own — PiLearn waits for every key.',
+            'Left hand · Wait-for-Me',
+            { showNoteNames: isBeginnerPiece },
+          ),
+        );
+        stages.push(
+          stage(
+            'BOTH',
+            startTempo,
+            'WAIT',
+            0.95,
+            0,
+            1,
+            'Combine both hands with no clock — land every vertical alignment cleanly.',
+            'Both hands · Wait-for-Me',
+            { showNoteNames: isBeginnerPiece },
+          ),
+        );
+        stages.push(
+          stage(
+            'BOTH',
+            startTempo,
+            'FLOW',
+            0.92,
+            130,
+            1,
+            `Play both hands together in time at ${startTempo} bpm.`,
+            `Both hands · ${startTempo} bpm`,
+            { showNoteNames: false },
+          ),
+        );
+
+        let rung = startTempo;
+        while (rung < target) {
+          rung = Math.max(rung + 5, this.toGrid(rung * 1.15));
+          const capped = Math.min(rung, target);
+          const isFinal = capped >= target;
+          stages.push(
+            stage(
+              'BOTH',
+              capped,
+              'FLOW',
+              isFinal ? 0.95 : 0.92,
+              isFinal ? 90 : 110,
+              1,
+              isFinal
+                ? `Play both hands together at full tempo (${capped} bpm).`
+                : `Step up speed: play both hands together at ${capped} bpm.`,
+              isFinal ? `Full tempo · ${capped} bpm` : `Both hands · ${capped} bpm`,
+            ),
+          );
+          if (isFinal) break;
+        }
       }
 
       return {
@@ -177,6 +351,21 @@ export class DemoScoreService {
       reviewStatus: 'OK',
       chunks,
     };
+  }
+
+  private handsInChunk(
+    document: ScoreDocument,
+    startMeasure: number,
+    endMeasure: number,
+  ): Set<Hand> {
+    const hands = new Set<Hand>();
+    for (const step of document.alignment.steps) {
+      if (step.measure_index < startMeasure || step.measure_index > endMeasure) continue;
+      for (const h of step.hands) {
+        if (h === 'RIGHT' || h === 'LEFT') hands.add(h);
+      }
+    }
+    return hands;
   }
 
   private toGrid(bpm: number): number {
