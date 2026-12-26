@@ -45,7 +45,19 @@
 
     <div class="actions">
       <button type="button" class="btn" (click)="retry.emit()">Try again</button>
-      @if (stageCleared()) {
+      @if (pieceComplete()) {
+        <button
+          type="button"
+          class="btn"
+          [class.btn--primary]="!nextPieceTitle()"
+          (click)="backToPath.emit()"
+        >Back to path</button>
+        @if (nextPieceTitle(); as title) {
+          <button type="button" class="btn btn--primary" (click)="nextPiece.emit()">
+            Next piece: {{ title }} →
+          </button>
+        }
+      } @else if (stageCleared()) {
         <button type="button" class="btn btn--primary" (click)="advance.emit()">
           Next stage
         </button>

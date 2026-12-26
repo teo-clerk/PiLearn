@@ -135,27 +135,30 @@ export interface KeyPressEvent {
         stroke: #00000088;
       }
 
+      /* Violet is the note to play, cyan a right or sounding one, rose a wrong one. */
       .key--expected.key--white {
-        fill: #d5e8ff;
+        fill: #ddd6fe;
+        stroke: #8b5cf6;
       }
       .key--expected.key--black {
-        fill: #2d4a6b;
+        fill: #5b21b6;
+        stroke: #a78bfa;
       }
 
       /* Where the hand starts, shown before a run. Paler than "expected" and off its
-         hue entirely, so it never reads as the note to play now, nor as a verdict. */
+         hue, so it never reads as the note to play now, nor as a verdict. */
       .key--home.key--white {
-        fill: #ede9fe;
+        fill: #e2e8f0;
       }
       .key--home.key--black {
-        fill: #4c3d8f;
+        fill: #334155;
       }
 
       .key--active.key--white {
-        fill: #ffe600;
+        fill: #38bdf8;
       }
       .key--active.key--black {
-        fill: #c9a400;
+        fill: #0284c7;
       }
 
       /* Verdict flashes. Both animate rather than simply recolouring: a static
@@ -164,40 +167,40 @@ export interface KeyPressEvent {
          removes the class after the animation, so the next press replays it. */
       .key--correct.key--white,
       .key--correct.key--black {
-        fill: #22c55e;
-        stroke: #bbf7d0;
+        fill: #22d3ee;
+        stroke: #a5f3fc;
         stroke-width: 1.5;
         animation: key-correct 380ms ease-out;
       }
 
       .key--error.key--white,
       .key--error.key--black {
-        fill: #ef4444;
-        stroke: #fecaca;
+        fill: #f43f5e;
+        stroke: #fecdd3;
         stroke-width: 1.5;
         animation: key-wrong 380ms ease-out;
       }
 
       @keyframes key-correct {
-        0%   { fill: #86efac; stroke-width: 3; }
-        45%  { fill: #22c55e; stroke-width: 2; }
-        100% { fill: #22c55e; stroke-width: 1.5; }
+        0%   { fill: #67e8f9; stroke-width: 3; }
+        45%  { fill: #22d3ee; stroke-width: 2; }
+        100% { fill: #22d3ee; stroke-width: 1.5; }
       }
 
       /* A lateral nudge rather than a colour ramp: "shake" is the conventional
          signal for rejection and it does not rely on the learner distinguishing two
          shades of red. Translation only, so it never triggers layout. */
       @keyframes key-wrong {
-        0%   { fill: #fca5a5; transform: translateX(0); }
+        0%   { fill: #fda4af; transform: translateX(0); }
         20%  { transform: translateX(-1.5px); }
-        45%  { fill: #ef4444; transform: translateX(1.5px); }
+        45%  { fill: #f43f5e; transform: translateX(1.5px); }
         70%  { transform: translateX(-1px); }
-        100% { fill: #ef4444; transform: translateX(0); }
+        100% { fill: #f43f5e; transform: translateX(0); }
       }
 
       .key:focus-visible {
         outline: none;
-        stroke: #0066ff;
+        stroke: var(--color-cyan, #22d3ee);
         stroke-width: 2;
       }
 
@@ -219,10 +222,10 @@ export interface KeyPressEvent {
         text-anchor: middle;
         pointer-events: none;
         user-select: none;
-        fill: #4b5563;
+        fill: #1e293b;
       }
 
-      .note-name--black { fill: #e5e7eb; }
+      .note-name--black { fill: #f1f5f9; }
       .hint--black { fill: #cfd4dc; }
 
       @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MidiServiceService } from '../../shared/services/midi-service.service';
+import { midiToName } from '../components/virtual-keyboard/keyboard-geometry';
 import { PracticeAudioService } from './practice-audio.service';
 import { type NoteVerdict, PracticeSessionService } from './practice-session.service';
 
@@ -30,6 +31,8 @@ export class PracticeMidiService {
   private readonly heldState = signal<readonly number[]>([]);
   private readonly lastEventState = signal<LiveNoteEvent | null>(null);
   private readonly isListeningState = signal(false);
+  private readonly lastKeyNameState = signal<string | null>(null);
+  private readonly lastKeyStampState = signal(0);
 
   /** Keys currently held down — bound straight to the virtual keyboard. */
   readonly heldNotes = this.heldState.asReadonly();
@@ -48,6 +51,20 @@ export class PracticeMidiService {
 
   /** True when the visitor has blocked MIDI for this site. A cable will not fix it. */
   readonly isBlocked = computed(() => this.midi.midiAccessState() === 'denied');
+
+  readonly accessState = this.midi.midiAccessState;
+  /** Name of the instrument being listened to; null when none is connected. */
+  readonly deviceName = this.midi.activeInputName;
+
+  /**
+   * The last key pressed on the hardware, in or out of an attempt, e.g. "C4".
+   *
+   * The learner's proof that the cable works: "press any key" needs an answer before
+   * anything is being scored.
+   */
+  readonly lastKeyName = this.lastKeyNameState.asReadonly();
+  /** Counts presses, so a repeat of the same key can still be shown as a new one. */
+  readonly lastKeyStamp = this.lastKeyStampState.asReadonly();
 
   constructor() {
     // A subscription, not an `effect()` on the `midiEvent` signal. The effect version
@@ -104,6 +121,8 @@ export class PracticeMidiService {
     // Sound it regardless of whether an attempt is running: a keyboard that stays
     // silent outside a take feels broken.
     this.audio.playLearnerNote(midi);
+    this.lastKeyNameState.set(midiToName(midi));
+    this.lastKeyStampState.update((stamp) => stamp + 1);
 
     if (!this.session.isPlaying()) {
       // Free play outside an attempt: light the key, score nothing.

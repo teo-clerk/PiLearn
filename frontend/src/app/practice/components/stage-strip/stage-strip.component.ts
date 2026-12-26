@@ -1,4 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import type { HandMode } from '../../../core/score/score-document.model';
+
+const HAND_LABELS: Readonly<Record<HandMode, string>> = { RIGHT: 'RH', LEFT: 'LH', BOTH: 'Both' };
 
 /**
  * What the current exercise is asking for, in one line.
@@ -32,4 +35,16 @@ export class StageStripComponent {
   readonly hint = input<string>('');
   /** True while the transport is holding for the learner rather than running. */
   readonly waiting = input<boolean>(false);
+  /** The order this exercise takes the hands in, e.g. right, left, both. */
+  readonly handsPath = input<readonly HandMode[]>([]);
+  /** Which of them the current stage is; null on a stage that is not about hands. */
+  readonly activeHand = input<HandMode | null>(null);
+
+  readonly hands = computed(() =>
+    this.handsPath().map((mode) => ({
+      mode,
+      label: HAND_LABELS[mode],
+      active: mode === this.activeHand(),
+    })),
+  );
 }

@@ -1,5 +1,16 @@
 @if (label() || goal() || hint()) {
   <div class="stage-strip" [class.stage-strip--waiting]="waiting()">
+    @if (hands().length > 0) {
+      <ol class="hands" aria-label="Hands progression">
+        @for (step of hands(); track step.mode) {
+          <li
+            class="hands__step"
+            [class.hands__step--active]="step.active"
+            [attr.aria-current]="step.active ? 'step' : null"
+          >{{ step.label }}</li>
+        }
+      </ol>
+    }
     @if (label(); as text) {
       <span class="stage-strip__label">{{ text }}</span>
     }

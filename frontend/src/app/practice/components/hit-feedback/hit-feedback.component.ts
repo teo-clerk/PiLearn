@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import {
   type HitFeedback,
   PracticeFeedbackService,
 } from '../../services/practice-feedback.service';
+import { type TimingReadout, timingOf, timingText } from '../note-hud/note-hud.component';
 
 /**
  * The floating verdict for the note just played.
@@ -42,14 +43,16 @@ import {
           } @else if (hit.correct) {
             <span class="toast__mark">✓</span>
             <span class="toast__points">+{{ hit.points }}</span>
-            @if (hit.verdict !== 'CORRECT') {
-              <span class="toast__note">{{ hit.verdict === 'EARLY' ? 'early' : 'late' }}</span>
+            @if (timingFor(hit); as timing) {
+              <span class="toast__badge" [class.toast__badge--off]="timing.verdict !== 'CORRECT'">
+                {{ label(timing) }}
+              </span>
             }
           } @else {
             <span class="toast__mark">✕</span>
-            <span class="toast__points">{{ hit.playedName }}</span>
+            <span class="toast__points">Played {{ hit.playedName }}</span>
             @if (hit.expectedName; as expected) {
-              <span class="toast__note">expected {{ expected }}</span>
+              <span>· Expected {{ expected }}</span>
             }
           }
         </div>
@@ -88,44 +91,48 @@ import {
 
       .toast {
         display: inline-flex;
-        align-items: baseline;
+        align-items: center;
         gap: 0.4375rem;
         padding: 0.3125rem 0.75rem;
-        border: 1px solid #15803d;
+        border: 1px solid var(--color-cyan);
         border-radius: 999px;
-        background: #0f2a1c;
-        color: #4ade80;
-        font-size: 0.8125rem;
-        font-weight: 600;
+        background: #062630;
+        color: var(--color-cyan-strong);
+        font-size: 0.875rem;
+        font-weight: 700;
         white-space: nowrap;
         box-shadow: 0 4px 16px rgb(0 0 0 / 45%);
         animation: rise 750ms ease-out forwards;
       }
 
       .toast--wrong {
-        border-color: #991b1b;
-        background: #2a1214;
-        color: #fca5a5;
+        border-color: var(--color-wrong);
+        background: #2d1019;
+        color: #fda4af;
       }
 
       .toast--notice {
-        border-color: #b45309;
+        border-color: var(--color-warn);
         background: #2a2114;
         color: #fcd34d;
-      }
-
-      .toast--notice .toast__note {
-        font-weight: 600;
-        opacity: 1;
       }
 
       .toast__mark { font-size: 0.9375rem; }
 
       .toast__points { font-variant-numeric: tabular-nums; }
 
-      .toast__note {
-        font-weight: 400;
-        opacity: 0.85;
+      .toast__badge {
+        padding: 0 0.4375rem;
+        border-radius: 999px;
+        background: var(--color-cyan);
+        color: var(--color-cyan-contrast);
+        font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .toast__badge--off {
+        background: var(--color-warn);
+        color: #1f1300;
       }
 
       /* Opacity and transform only — both run on the compositor, so a note played
@@ -144,6 +151,10 @@ import {
         display: flex;
         align-items: baseline;
         gap: 0.5rem;
+        /* A dark chip of its own: it floats over the edge of the white score. */
+        padding: 0.0625rem 0.5rem;
+        border-radius: 999px;
+        background: var(--color-surface);
         pointer-events: none;
         z-index: 5;
       }
@@ -152,14 +163,14 @@ import {
         font-size: 0.9375rem;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
-        color: var(--color-text-muted, #a1a1aa);
+        color: var(--color-text-muted);
       }
 
       .tally__streak {
         padding: 0.0625rem 0.4375rem;
         border-radius: 999px;
-        background: #10281f;
-        color: var(--color-accent-strong, #34d399);
+        background: #062630;
+        color: var(--color-cyan-strong);
         font-size: 0.6875rem;
         font-weight: 700;
       }
@@ -178,6 +189,10 @@ import {
 export class HitFeedbackComponent {
   private readonly feedback = inject(PracticeFeedbackService);
 
+  /** Wait-for-Me pacing, which the scorer does not measure; the host does. */
+  readonly waitPace = input<TimingReadout | null>(null);
+  readonly label = timingText;
+
   readonly score = this.feedback.score;
   readonly streak = this.feedback.streak;
   readonly showStreak = this.feedback.showStreak;
@@ -187,6 +202,11 @@ export class HitFeedbackComponent {
     const hit = this.feedback.latest();
     return hit ? [hit] : [];
   });
+
+  /** The beat's own measurement where there is one, else the Wait-for-Me pacing. */
+  timingFor(hit: HitFeedback): TimingReadout | null {
+    return timingOf(hit) ?? this.waitPace();
+  }
 
   /** What a declined press says. Names the reason, and the distance when one was measured. */
   noticeText(hit: HitFeedback): string {

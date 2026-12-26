@@ -19,8 +19,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--color-surface-sunken, #0c0c0e);
-  color: var(--color-text, #f4f4f5);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
 }
 
 /* ── Loading ──────────────────────────────────────────────────────────────── */
@@ -32,7 +32,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.75rem;
-  color: var(--color-text-muted, #a1a1aa);
+  color: var(--color-text-muted);
   font-size: 0.9rem;
 }
 
@@ -40,8 +40,8 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 3px solid var(--color-border, #35353b);
-  border-top-color: var(--color-accent, #10b981);
+  border: 3px solid var(--color-border);
+  border-top-color: var(--color-accent);
   animation: spin 700ms linear infinite;
 }
 
@@ -56,15 +56,15 @@
   width: 100%;
   padding: 0.5625rem 0.875rem;
   border: 0;
-  border-bottom: 1px solid var(--color-border, #35353b);
-  background: var(--color-surface-raised, #232327);
-  color: var(--color-text-muted, #a1a1aa);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
   line-height: 1.4;
   text-align: left;
 }
 
-.alert strong { color: var(--color-text, #f4f4f5); }
+.alert strong { color: var(--color-text); }
 
 .alert--warn {
   border-bottom-color: #713f12;
@@ -77,20 +77,40 @@
 /* The audio gate is a button, not a notice: the whole surface is silent while it is
    showing, and the fix is the click itself. */
 .alert--action {
-  border-bottom-color: color-mix(in srgb, var(--color-accent, #10b981) 40%, transparent);
-  background: #10281f;
-  color: var(--color-accent-strong, #34d399);
+  border-bottom-color: var(--color-accent);
+  background: #1d1640;
+  color: var(--color-accent-strong);
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
 
-.alert--action strong { color: var(--color-accent-strong, #34d399); }
-.alert--action:hover { background: #16362a; }
+.alert--action strong { color: var(--color-accent-strong); }
+.alert--action:hover { background: #271d55; }
 
 .alert--action:focus-visible {
-  outline: 2px solid var(--color-accent, #10b981);
+  outline: 2px solid var(--color-cyan);
   outline-offset: -2px;
 }
+
+.alert--midi {
+  border-bottom-color: var(--color-wrong);
+  background: #2d1019;
+  color: #fda4af;
+}
+
+.alert--midi strong { color: #fecdd3; }
+
+.alert__dismiss {
+  margin-left: auto;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid currentcolor;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.alert__dismiss:focus-visible { outline: 2px solid var(--color-cyan); outline-offset: 2px; }
 
 /* ── Stage ────────────────────────────────────────────────────────────────── */
 
@@ -111,7 +131,10 @@
   position: relative;        /* anchors the floating HUD */
   min-height: 0;             /* lets the inner scroll container actually scroll */
   background: #ffffff;       /* paper — see the note at the top of this file */
-  border-bottom: 1px solid var(--color-border, #35353b);
+  margin: 0.375rem 0.5rem 0; /* a sheet laid on the dark surface */
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0.625rem;
+  overflow: hidden;
 }
 
 .hud-anchor {
@@ -124,7 +147,7 @@
 .stage__keyboard {
   position: relative;        /* anchors the hit-feedback overlay */
   padding: 0.4rem 0.5rem;
-  background: var(--color-surface, #18181b);
+  background: var(--color-surface);
 }
 
 @media (prefers-reduced-motion: reduce) {

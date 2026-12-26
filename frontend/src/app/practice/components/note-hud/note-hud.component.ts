@@ -6,19 +6,54 @@ const PITCH_NAMES = [
   'C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B',
 ] as const;
 
-/** Plain-language feedback. "Too early" beats "-180ms" for a beginner. */
-const VERDICT_LABELS: Readonly<Record<NoteVerdict, string>> = {
-  CORRECT: 'Good',
-  EARLY: 'Too early',
-  LATE: 'Too late',
-  WRONG: 'Wrong note',
-  MISSED: 'Missed',
-};
+/** How far from the target beat, as a fraction of it, still reads "On time" in Wait mode. */
+const PACE_TOLERANCE = 0.2;
 
 export interface HudNote {
   midi: number;
   /** Beats, so "half note" can be named rather than shown in seconds. */
   durationBeats: number;
+}
+
+/** When a right note landed, relative to when it was due. Negative ms is early. */
+export interface TimingReadout {
+  verdict: 'CORRECT' | 'EARLY' | 'LATE';
+  deltaMs: number;
+}
+
+/** The timing of a scored press, or null when nothing was due to measure it against. */
+export function timingOf(
+  hit: { verdict: NoteVerdict; deviationMs: number | null } | null,
+): TimingReadout | null {
+  if (!hit || hit.deviationMs === null) return null;
+  const { verdict, deviationMs } = hit;
+  if (verdict !== 'CORRECT' && verdict !== 'EARLY' && verdict !== 'LATE') return null;
+  return { verdict, deltaMs: Math.round(deviationMs) };
+}
+
+/**
+ * Pacing between two Wait-for-Me notes, against the beats that separate them in the score.
+ *
+ * For display only: Wait-for-Me has no clock and nothing here is scored.
+ */
+export function paceTiming(elapsedMs: number, beats: number, bpm: number): TimingReadout | null {
+  if (beats <= 0 || bpm <= 0) return null;
+  const targetMs = (beats * 60_000) / bpm;
+  const deltaMs = Math.round(elapsedMs - targetMs);
+  if (Math.abs(deltaMs) <= targetMs * PACE_TOLERANCE) return { verdict: 'CORRECT', deltaMs };
+  return { verdict: deltaMs < 0 ? 'EARLY' : 'LATE', deltaMs };
+}
+
+export function timingText({ verdict, deltaMs }: TimingReadout): string {
+  if (verdict === 'CORRECT') return 'On time';
+  const word = verdict === 'EARLY' ? 'Early' : 'Late';
+  const ms = Math.abs(Math.round(deltaMs));
+  return ms > 0 ? `${word} · ${ms} ms` : word;
+}
+
+interface Pill {
+  text: string;
+  tone: 'good' | 'timing' | 'bad';
 }
 
 /**
@@ -61,20 +96,15 @@ export interface HudNote {
         }
       </div>
 
-      @if (lastVerdict(); as verdict) {
+      @if (pill(); as result) {
         <div
           class="pill"
-          [class.pill--good]="verdict === 'CORRECT'"
-          [class.pill--timing]="verdict === 'EARLY' || verdict === 'LATE'"
-          [class.pill--bad]="verdict === 'WRONG' || verdict === 'MISSED'"
+          [class.pill--good]="result.tone === 'good'"
+          [class.pill--timing]="result.tone === 'timing'"
+          [class.pill--bad]="result.tone === 'bad'"
           role="status"
           aria-live="polite"
-        >
-          {{ verdictLabel(verdict) }}
-          @if (showDeviation()) {
-            <span class="pill__detail">{{ deviationLabel() }}</span>
-          }
-        </div>
+        >{{ result.text }}</div>
       }
     </div>
   `,
@@ -89,44 +119,42 @@ export interface HudNote {
       .hud {
         display: inline-flex; align-items: center; gap: 0.7rem;
         padding: 0.4rem 0.7rem;
+        border: 1px solid var(--color-border-strong);
         border-radius: 999px;
-        background: color-mix(in srgb, #16181c 88%, transparent);
-        color: #e8eaed;
-        box-shadow: 0 4px 16px rgb(0 0 0 / 22%);
+        background: var(--color-surface);
+        color: var(--color-text);
+        box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
         font-size: 0.78rem;
       }
-      .hud--idle { opacity: 0.55; }
+      .hud--idle { opacity: 0.6; }
 
       .hud__section { display: flex; align-items: center; gap: 0.4rem; }
       .hud__label {
-        font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.6;
+        font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em;
+        color: var(--color-text-muted);
       }
       .hud__notes { display: inline-flex; gap: 0.2rem; }
-      .hud__notes--empty { opacity: 0.5; }
-      .hud__duration { font-size: 0.68rem; opacity: 0.65; }
+      .hud__notes--empty { color: var(--color-text-faint); }
+      .hud__duration { font-size: 0.68rem; color: var(--color-text-muted); }
 
+      /* Violet is "the note to play", here and on the keys. */
       .note-chip {
         display: inline-block; min-width: 1.9rem; text-align: center;
-        padding: 0.1rem 0.3rem; border-radius: 5px;
-        background: #2c3038; font-weight: 600; font-variant-numeric: tabular-nums;
+        padding: 0.1rem 0.3rem; border: 1px solid var(--color-accent); border-radius: 5px;
+        background: #2a1a5e; color: #ede9fe;
+        font-weight: 600; font-variant-numeric: tabular-nums;
       }
-      .note-chip--sharp { background: #3a3f4a; }
-      /* Distinct from pitch chips and from the "expected" key blue — it names a rule,
-         not a key to find. */
-      .note-chip--any {
-        background: #1e3a5f;
-        letter-spacing: 0.04em;
-        font-size: 0.62rem;
-      }
+      .note-chip--sharp { background: #5b21b6; }
+      .note-chip--any { letter-spacing: 0.04em; font-size: 0.62rem; }
 
       .pill {
-        padding: 0.15rem 0.5rem; border-radius: 999px;
-        font-size: 0.68rem; font-weight: 600; white-space: nowrap;
+        padding: 0.15rem 0.6rem; border: 1px solid; border-radius: 999px;
+        font-size: 0.74rem; font-weight: 700; white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
-      .pill--good { background: #16a34a; color: #fff; }
-      .pill--timing { background: #d97706; color: #fff; }
-      .pill--bad { background: #dc2626; color: #fff; }
-      .pill__detail { margin-left: 0.25rem; opacity: 0.85; font-weight: 400; }
+      .pill--good { background: #062630; border-color: var(--color-cyan); color: var(--color-cyan-strong); }
+      .pill--timing { background: #2b1d07; border-color: var(--color-warn); color: #fcd34d; }
+      .pill--bad { background: #2d1019; border-color: var(--color-wrong); color: #fda4af; }
 
       @media (max-width: 640px) {
         .hud__label, .hud__duration { display: none; }
@@ -139,8 +167,24 @@ export class NoteHudComponent {
   /** True on a rhythm stage: show "ANY KEY" instead of pitches — pitch is not scored. */
   readonly anyKey = input<boolean>(false);
   readonly lastVerdict = input<NoteVerdict | null>(null);
-  /** Signed ms from the last note. Negative is early. */
-  readonly lastDeviationMs = input<number>(0);
+  /** Timing of the last right note; null when none was measured. */
+  readonly timing = input<TimingReadout | null>(null);
+  readonly lastPlayedName = input<string | null>(null);
+  readonly lastExpectedName = input<string | null>(null);
+
+  readonly pill = computed<Pill | null>(() => {
+    const verdict = this.lastVerdict();
+    if (!verdict) return null;
+    if (verdict === 'MISSED') return { text: 'Missed', tone: 'bad' };
+    if (verdict === 'WRONG') return { text: this.wrongText(), tone: 'bad' };
+
+    const timing = this.timing();
+    if (timing) {
+      return { text: timingText(timing), tone: timing.verdict === 'CORRECT' ? 'good' : 'timing' };
+    }
+    if (verdict === 'CORRECT') return { text: 'Correct', tone: 'good' };
+    return { text: verdict === 'EARLY' ? 'Early' : 'Late', tone: 'timing' };
+  });
 
   isSharp(midi: number): boolean {
     return PITCH_NAMES[midi % 12].includes('♯');
@@ -150,21 +194,6 @@ export class NoteHudComponent {
   noteName(midi: number): string {
     return `${PITCH_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
   }
-
-  verdictLabel(verdict: NoteVerdict): string {
-    return VERDICT_LABELS[verdict];
-  }
-
-  /** Deviation is only meaningful for a note that was actually recognised. */
-  readonly showDeviation = computed(() => {
-    const verdict = this.lastVerdict();
-    return verdict === 'EARLY' || verdict === 'LATE';
-  });
-
-  readonly deviationLabel = computed(() => {
-    const ms = Math.abs(Math.round(this.lastDeviationMs()));
-    return ms > 0 ? `${ms} ms` : '';
-  });
 
   /**
    * Name the note value rather than printing seconds.
@@ -193,4 +222,11 @@ export class NoteHudComponent {
     }
     return '';
   });
+
+  private wrongText(): string {
+    const played = this.lastPlayedName();
+    if (!played) return 'Wrong note';
+    const expected = this.lastExpectedName();
+    return expected ? `Played ${played} · Expected ${expected}` : `Wrong · Played ${played}`;
+  }
 }

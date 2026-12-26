@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { HandMode } from '../../../core/score/score-document.model';
+import type { MidiAccessState } from '../../../shared/services/midi-service.service';
 import { PracticeAudioService } from '../../services/practice-audio.service';
 import {
   type CountInBars,
@@ -50,6 +51,12 @@ export class PracticeControlBarComponent {
   readonly midiAvailable = input<boolean>(false);
   readonly midiSupported = input<boolean>(false);
   readonly midiBlocked = input<boolean>(false);
+  readonly midiAccess = input<MidiAccessState>('idle');
+  readonly midiDeviceName = input<string | null>(null);
+  readonly midiLastKey = input<string | null>(null);
+  readonly midiKeyStamp = input<number>(0);
+  /** A built-in path piece: the way out leads back to the path, not the library. */
+  readonly isStarterPiece = input<boolean>(false);
   readonly isGuest = input<boolean>(false);
 
   // ── Actions the host owns ──────────────────────────────────────────────────
@@ -61,6 +68,7 @@ export class PracticeControlBarComponent {
   readonly help = output<void>();
   readonly leave = output<void>();
   readonly selectInput = output<InputSource>();
+  readonly midiStatus = output<void>();
   readonly octaveUp = output<void>();
   readonly octaveDown = output<void>();
 

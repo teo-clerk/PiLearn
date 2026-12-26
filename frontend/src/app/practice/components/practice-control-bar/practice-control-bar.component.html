@@ -1,9 +1,14 @@
 <header class="bar">
   <!-- ── Row 1: where am I, how far through, and the way out ─────────────── -->
   <div class="bar__row bar__row--identity">
-    <button type="button" class="icon-btn" (click)="leave.emit()" title="Back to your library">
+    <button
+      type="button"
+      class="icon-btn"
+      (click)="leave.emit()"
+      [title]="isStarterPiece() ? 'Back to your starter path' : 'Back to your library'"
+    >
       <span aria-hidden="true">←</span>
-      <span class="icon-btn__text">Library</span>
+      <span class="icon-btn__text">{{ isStarterPiece() ? 'Path' : 'Library' }}</span>
     </button>
 
     <div class="identity">
@@ -21,8 +26,13 @@
       [midiAvailable]="midiAvailable()"
       [midiSupported]="midiSupported()"
       [midiBlocked]="midiBlocked()"
+      [midiAccess]="midiAccess()"
+      [deviceName]="midiDeviceName()"
+      [lastKeyName]="midiLastKey()"
+      [lastKeyStamp]="midiKeyStamp()"
       [octave]="qwertyOctave()"
       (select)="selectInput.emit($event)"
+      (midiStatus)="midiStatus.emit()"
       (octaveUp)="octaveUp.emit()"
       (octaveDown)="octaveDown.emit()"
     />

@@ -41,6 +41,7 @@ export class MidiServiceService {
   private readonly accessState = signal<MidiAccessState>('idle');
   private readonly connectedInputsState = signal<readonly MIDIInput[]>([]);
   private readonly connectedOutputsState = signal<readonly MIDIOutput[]>([]);
+  private readonly activeInputIdState = signal<string | null>(null);
 
   readonly midiAccessState = this.accessState.asReadonly();
   /**
@@ -53,6 +54,14 @@ export class MidiServiceService {
   readonly connectedInputs = this.connectedInputsState.asReadonly();
   readonly connectedOutputs = this.connectedOutputsState.asReadonly();
   readonly hasConnectedInput = computed(() => this.connectedInputsState().length > 0);
+  readonly activeInputName = computed<string | null>(() => {
+    const inputs = this.connectedInputsState();
+    if (inputs.length === 0) return null;
+    const activeId = this.activeInputIdState();
+    const chosen = (activeId ? inputs.find((p) => p.id === activeId) : null) ?? inputs[0];
+    const label = (chosen.name || chosen.manufacturer || '').trim();
+    return label || 'USB MIDI Keyboard';
+  });
 
   // Signal pour émettre les événements MIDI
   public midiEvent = signal<MidiStateEvent | null>(null)
@@ -321,6 +330,7 @@ export class MidiServiceService {
     });
     device.addEventListener('midimessage', this.onMidiMessage)
     this.enabledInputDevices.set(device.id, device)
+    this.activeInputIdState.set(device.id)
     console.log(`Enabled MIDI input device: ${device.manufacturer} ${device.name} ${device.version} `)
   }
 
@@ -345,6 +355,15 @@ export class MidiServiceService {
       console.warn(`Could not close MIDI input ${device.name}:`, error);
     });
     this.enabledInputDevices.delete(device.id)
+    if (this.activeInputIdState() === device.id) {
+      const next = this.enabledInputDevices.keys().next().value ?? null;
+      this.activeInputIdState.set(next);
+    }
+    if (this.enabledInputDevices.size === 0 && this.pressedNotes.size > 0) {
+      for (const note of [...this.pressedNotes.keys()]) {
+        this.release(note);
+      }
+    }
   }
 
   setInputDeviceEnabled(device: MIDIInput, enabled: boolean) {

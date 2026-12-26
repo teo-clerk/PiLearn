@@ -3,19 +3,26 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  Injector,
   PLATFORM_ID,
+  afterNextRender,
   computed,
   effect,
   inject,
   input,
+  linkedSignal,
   signal,
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { HostListener } from '@angular/core';
 import { Router } from '@angular/router';
+import { Subscription, catchError, of } from 'rxjs';
 import { AuthService } from '../../../account/services/auth.service';
 import { ScoreDocumentService, ScoreNotFoundError } from '../../../core/score/score-document.service';
+import { DemoScoreService } from '../../../core/score/demo-score.service';
+import { StarterProgressService } from '../../../core/score/starter-progress.service';
+import type { HandMode, TimelineStep } from '../../../core/score/score-document.model';
 import { AlignmentCursorService } from '../../services/alignment-cursor.service';
 import { PracticeAudioService } from '../../services/practice-audio.service';
 import { PracticeQwertyService } from '../../services/practice-qwerty.service';
@@ -34,7 +41,13 @@ import {
 } from '../score-viewer/score-viewer.component';
 import { AttemptSummaryComponent } from '../attempt-summary/attempt-summary.component';
 import type { InputSource } from '../input-source-selector/input-source-selector.component';
-import { type HudNote, NoteHudComponent } from '../note-hud/note-hud.component';
+import {
+  type HudNote,
+  NoteHudComponent,
+  type TimingReadout,
+  paceTiming,
+  timingOf,
+} from '../note-hud/note-hud.component';
 import { HitFeedbackComponent } from '../hit-feedback/hit-feedback.component';
 import { PracticeTutorialComponent } from '../practice-tutorial/practice-tutorial.component';
 import { VirtualKeyboardComponent } from '../virtual-keyboard/virtual-keyboard.component';
@@ -87,6 +100,9 @@ export class PracticeSessionViewComponent {
   private readonly feedback = inject(PracticeFeedbackService);
   private readonly profileService = inject(UserProfileService);
   private readonly myScores = inject(MyScoresService);
+  private readonly demoService = inject(DemoScoreService);
+  private readonly starterProgress = inject(StarterProgressService);
+  private readonly injector = inject(Injector);
 
   /** Bound from the route: `/practice/:scoreId`. */
   readonly scoreId = input.required<string>();
@@ -96,6 +112,28 @@ export class PracticeSessionViewComponent {
   readonly isBootstrapping = signal(true);
   readonly bootstrapError = signal<string | null>(null);
   readonly showSummary = signal(false);
+
+  // ── Starter path ───────────────────────────────────────────────────────────
+
+  readonly isStarterPiece = computed(() => DemoScoreService.isDemo(this.scoreId()));
+
+  /** The piece after this one on the path; null off the path and at its end. */
+  readonly nextPiece = signal<{ slug: string; title: string } | null>(null);
+
+  /** The last stage of a path piece has been cleared: offer the next piece, not stage. */
+  readonly pieceCleared = computed(() => {
+    const current = this.session.currentStage();
+    return (
+      this.isStarterPiece() &&
+      this.session.stageCleared() &&
+      current !== null &&
+      current.globalIndex === this.session.allStages().length - 1
+    );
+  });
+
+  /** The score currently open, and what is still loading for it. */
+  private openedScoreId: string | null = null;
+  private loads = new Subscription();
 
   /**
    * Whether to nudge an anonymous visitor towards an account.
@@ -205,6 +243,13 @@ export class PracticeSessionViewComponent {
   );
   readonly midiAvailable = this.midi.hasDevice;
   readonly midiBlocked = this.midi.isBlocked;
+  readonly midiAccess = this.midi.accessState;
+  readonly midiDeviceName = this.midi.deviceName;
+  readonly midiLastKey = this.midi.lastKeyName;
+  readonly midiKeyStamp = this.midi.lastKeyStamp;
+
+  private readonly midiHelpDismissed = signal(false);
+  readonly showMidiHelp = computed(() => this.midiBlocked() && !this.midiHelpDismissed());
   readonly qwertyOctave = this.qwerty.octave;
 
   readonly showKeyHints = computed(() => this.inputSource() === 'QWERTY');
@@ -246,7 +291,40 @@ export class PracticeSessionViewComponent {
     if (!hit || hit.reason === 'COUNT_IN' || hit.reason === 'DUPLICATE') return null;
     return hit.verdict;
   });
-  readonly lastDeviationMs = computed(() => this.feedback.latest()?.deviationMs ?? 0);
+  readonly lastPlayedName = computed(() => this.feedback.latest()?.playedName ?? null);
+  readonly lastExpectedName = computed(() => this.feedback.latest()?.expectedName ?? null);
+
+  // ── Wait-for-Me pacing (display only) ──────────────────────────────────────
+
+  /**
+   * How the last step's arrival compared with the score's spacing. Never scored.
+   * Empties itself on a change of stage: another stage is another rhythm.
+   */
+  readonly waitTiming = linkedSignal<TimingReadout | null>(() => {
+    this.session.currentStage();
+    return null;
+  });
+  /** The step the learner is being asked for now. */
+  private paceStep: TimelineStep | null = null;
+  /** The last step that was answered, and when. */
+  private paceAnchor: { step: TimelineStep; atMs: number } | null = null;
+
+  /** The clock's measurement where there is one, else the Wait-for-Me pacing. */
+  readonly hudTiming = computed(() => timingOf(this.feedback.latest()) ?? this.waitTiming());
+
+  // ── Hands progression ──────────────────────────────────────────────────────
+
+  /** The order this exercise takes the hands in, from its own stage ladder. */
+  readonly handsPath = computed<readonly HandMode[]>(() => {
+    const stages = this.session.currentChunk()?.stages ?? [];
+    const pitched = stages.filter((stage) => stage.mode !== 'RHYTHM');
+    return [...new Set(pitched.map((stage) => stage.handMode))];
+  });
+
+  readonly activeHand = computed<HandMode | null>(() => {
+    const stage = this.session.currentStage()?.stage;
+    return !stage || stage.mode === 'RHYTHM' ? null : stage.handMode;
+  });
 
   /**
    * Whether the browser is refusing to make sound.
@@ -410,10 +488,15 @@ export class PracticeSessionViewComponent {
   });
 
   constructor() {
-    // Load once the route input is available. Bootstrapping in the constructor rather
-    // than ngOnInit keeps it out of the SSR path.
+    // Load whenever the route input changes, not only on creation: "Next piece"
+    // navigates from one `/practice/:scoreId` to another, and the router keeps this
+    // component. The platform check keeps loading out of the SSR path.
     if (isPlatformBrowser(this.platformId)) {
-      queueMicrotask(() => this.bootstrap());
+      effect(() => {
+        const id = this.scoreId();
+        this.revision();
+        untracked(() => this.openScore(id));
+      });
     }
 
     // Prefer real hardware the moment it appears — someone who plugs in a keyboard
@@ -443,6 +526,15 @@ export class PracticeSessionViewComponent {
       }
     });
 
+    // Pace each right note in Wait-for-Me. Listening to the feedback signal covers all
+    // three input paths without touching the scorer.
+    effect(() => {
+      const hit = this.feedback.latest();
+      if (hit?.correct && hit.reason === null) {
+        untracked(() => this.measureWaitPace());
+      }
+    });
+
     // WAIT mode has no transport, so nothing else would ever score the attempt.
     effect(() => {
       if (this.session.waitChunkComplete() && this.session.isPlaying()) {
@@ -452,27 +544,56 @@ export class PracticeSessionViewComponent {
 
     this.destroyRef.onDestroy(() => {
       this.qwerty.disable();
-      this.audio.stop();
-      this.midi.stop();
-      // Before the cursor is detached: the session is application scoped and survives
-      // this component, so an attempt left open here is still open the next time the
-      // surface mounts. That reopened the screen with every control disabled and a
-      // Stop button for a run that was not running — see `abandonAttempt`.
-      this.session.abandonAttempt();
-      this.cursor.detach();
-      this.scoreService.clear();
+      this.closeScore();
     });
   }
 
-  private bootstrap(): void {
-    const id = this.scoreId();
+  private closeScore(): void {
+    this.loads.unsubscribe();
+    this.audio.stop();
+    this.midi.stop();
+    // Before the cursor is detached: the session is application scoped and survives
+    // this component, so an attempt left open here is still open the next time the
+    // surface mounts. That reopened the screen with every control disabled and a
+    // Stop button for a run that was not running — see `abandonAttempt`.
+    this.session.abandonAttempt();
+    this.cursor.detach();
+    this.scoreService.clear();
+  }
+
+  private openScore(id: string): void {
+    if (this.openedScoreId !== null) this.closeScore();
+    this.openedScoreId = id;
+    this.loads = new Subscription();
+
+    this.isBootstrapping.set(true);
+    this.bootstrapError.set(null);
+    this.musicXml.set(null);
+    this.showSummary.set(false);
+    this.showTutorial.set(false);
+    this.nextPiece.set(null);
+    this.virtualNotes.set([]);
+
+    // After the loading state has rendered, so that the next piece gets a fresh score
+    // viewer even when its bundle is already cached and arrives synchronously.
+    afterNextRender(
+      () => {
+        if (id === this.openedScoreId) this.bootstrap(id);
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private bootstrap(id: string): void {
     if (!id) {
       this.bootstrapError.set('No score was specified.');
       this.isBootstrapping.set(false);
       return;
     }
 
-    this.scoreService
+    if (DemoScoreService.isDemo(id)) this.loadNextPiece(id);
+
+    const load = this.scoreService
       .loadForPractice(id, this.revision())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -483,6 +604,7 @@ export class PracticeSessionViewComponent {
           void this.audio.prepare();
           if (roadmap) {
             this.session.loadRoadmap(roadmap);
+            this.resumeStarterPiece(id);
           } else {
             // The score is playable; only the practice plan is missing.
             this.bootstrapError.set(
@@ -502,6 +624,29 @@ export class PracticeSessionViewComponent {
           this.isBootstrapping.set(false);
         },
       });
+    this.loads.add(load);
+  }
+
+  private loadNextPiece(id: string): void {
+    const lookup = this.demoService
+      .catalog()
+      // Without the catalog there is no "Next piece" button; "Back to path" still works.
+      .pipe(catchError(() => of([])), takeUntilDestroyed(this.destroyRef))
+      .subscribe((entries) => {
+        const nextSlug = entries.find((entry) => entry.slug === id)?.nextSlug;
+        const next = entries.find((entry) => entry.slug === nextSlug);
+        this.nextPiece.set(next ? { slug: next.slug, title: next.title } : null);
+      });
+    this.loads.add(lookup);
+  }
+
+  /** Put a returning learner back on the stage they had reached. */
+  private resumeStarterPiece(id: string): void {
+    if (!DemoScoreService.isDemo(id)) return;
+    const saved = this.starterProgress.forSlug(id);
+    if (saved && !saved.completed && saved.stageIndex > 0) {
+      this.session.goToStage(saved.stageIndex);
+    }
   }
 
   /**
@@ -568,6 +713,8 @@ export class PracticeSessionViewComponent {
     // into a suspended context and producing silence.
     void this.audio.unlock();
     this.session.startAttempt();
+    this.resetWaitPace();
+    this.paceStep = this.cursor.currentStep();
     this.midi.start();
     this.audio.startChunk(() => this.onChunkComplete()).catch(() => {
       // A failed start must not leave `isPlaying` true behind a dead Stop button —
@@ -587,10 +734,13 @@ export class PracticeSessionViewComponent {
    */
   stop(): void {
     if (!this.session.isPlaying()) return;
-    this.session.finishAttempt();
+    const result = this.session.finishAttempt();
     this.audio.stop();
     this.midi.stop();
     this.showSummary.set(true);
+    // A looped run only ever ends here, so without this a path piece played with Loop
+    // on could be cleared and never marked so.
+    if (this.isStarterPiece()) this.checkpoint(result.pitchAccuracy);
   }
 
   /**
@@ -609,10 +759,11 @@ export class PracticeSessionViewComponent {
   }
 
   /**
-   * Tell the backend where the learner got to.
+   * Record where the learner got to: in this browser for the built-in path pieces, on
+   * the backend for everything else.
    *
-   * Fire-and-forget, and never on the demo score — 'demo' is not a real score id, and
-   * posting progress against it would 404 on every attempt.
+   * Fire-and-forget. A path piece is never posted — its slug is not a real score id,
+   * and posting progress against it would 404 on every attempt.
    *
    * Called on attempt end and stage change rather than continuously: those are the
    * moments the answer actually changes, and a checkpoint per note would be a request
@@ -620,10 +771,23 @@ export class PracticeSessionViewComponent {
    */
   private checkpoint(masteryScore?: number): void {
     const scoreId = this.scoreId();
-    if (!scoreId || scoreId === 'demo') return;
+    if (!scoreId) return;
 
     const stages = this.session.allStages();
     if (stages.length === 0) return;
+
+    if (DemoScoreService.isDemo(scoreId)) {
+      const index = this.session.currentStage()?.globalIndex ?? 0;
+      const cleared = this.session.stageCleared();
+      this.starterProgress.record(scoreId, {
+        // A cleared stage resumes on the one after it; the store clamps at the last.
+        stageIndex: cleared ? index + 1 : index,
+        stagesCompleted: cleared ? index + 1 : undefined,
+        totalStages: stages.length,
+        accuracy: masteryScore,
+      });
+      return;
+    }
 
     this.myScores.recordProgress(scoreId, {
       stageIndex: this.session.currentStage()?.globalIndex ?? 0,
@@ -789,8 +953,68 @@ export class PracticeSessionViewComponent {
     this.restartChunk();
   }
 
+  /** The way out: the starter path for its pieces, the library for everything else. */
   backToLibrary(): void {
-    void this.router.navigate(['/library']);
+    void this.router.navigate([this.isStarterPiece() ? '/' : '/library']);
+  }
+
+  openNextPiece(): void {
+    const next = this.nextPiece();
+    if (!next) return;
+    this.showSummary.set(false);
+    void this.router.navigate(['/practice', next.slug]);
+  }
+
+  // ── MIDI status ────────────────────────────────────────────────────────────
+
+  dismissMidiHelp(): void {
+    this.midiHelpDismissed.set(true);
+  }
+
+  onMidiStatus(): void {
+    if (this.midiBlocked()) {
+      this.midiHelpDismissed.set(false);
+    } else if (this.midiAvailable()) {
+      this.selectInputSource('MIDI');
+    } else if (this.midiAccess() !== 'requesting') {
+      // No piano to choose, so switch between the fallbacks. Not recorded as the
+      // learner's choice of input: a piano plugged in later should still be offered.
+      this.applyInputSource(this.inputSource() === 'QWERTY' ? 'TOUCH' : 'QWERTY');
+    }
+  }
+
+  // ── Wait-for-Me pacing ─────────────────────────────────────────────────────
+
+  private resetWaitPace(): void {
+    this.paceAnchor = null;
+    this.waitTiming.set(null);
+  }
+
+  /**
+   * Compare the gap between two answered steps with the gap the score writes.
+   *
+   * Runs after the scorer has moved the cursor, so the step that was just answered is
+   * the one remembered from last time.
+   */
+  private measureWaitPace(): void {
+    const answered = this.paceStep;
+    this.paceStep = this.cursor.currentStep();
+    if (this.practiceMode() !== 'WAIT' || !answered) return;
+
+    const previous = this.paceAnchor;
+    // Another note of the same chord: the step was already timed by its first one.
+    if (previous?.step.index === answered.index) return;
+
+    const atMs = performance.now();
+    this.paceAnchor = { step: answered, atMs };
+    if (!previous) return;
+
+    const ticks = answered.start_tick - previous.step.start_tick;
+    const beats =
+      (ticks > 0 ? ticks : previous.step.duration_ticks) / (this.document()?.meta.ppq ?? 480);
+    this.waitTiming.set(
+      paceTiming(atMs - previous.atMs, beats, this.session.targetTempoBpm()),
+    );
   }
 
   // ── Keyboard interaction ───────────────────────────────────────────────────

@@ -22,12 +22,18 @@ export class AttemptSummaryComponent {
   readonly result = input.required<AttemptResult>();
   /** True when the stage's clean-run requirement is met. */
   readonly stageCleared = input<boolean>(false);
+  /** True when that was the last stage of a path piece, so there is no next stage. */
+  readonly pieceComplete = input<boolean>(false);
+  /** The piece after this one on the path, or null when there is none. */
+  readonly nextPieceTitle = input<string | null>(null);
   /** Notation index -> printed bar number. Falls back to index + 1 when absent. */
   readonly measureNumbers = input<ReadonlyMap<number, string>>(new Map());
 
   readonly retry = output<void>();
   readonly advance = output<void>();
   readonly dismiss = output<void>();
+  readonly nextPiece = output<void>();
+  readonly backToPath = output<void>();
 
   /** Wrong or unplayed notes in the run — what "clean" means to a learner. */
   readonly slips = computed(() => this.result().notesWrong + this.result().notesMissed);
@@ -62,13 +68,16 @@ export class AttemptSummaryComponent {
 
     if (result.verdict === 'PASS') {
       if (this.slips() === 0) {
+        if (this.pieceComplete()) return 'Piece complete — you have cleared every stage.';
         return this.stageCleared()
           ? 'Stage complete — move on when you are ready.'
           : 'One more clean run to clear this stage.';
       }
-      const next = this.stageCleared()
-        ? 'move on when you are ready'
-        : 'one more clean run to clear this stage';
+      const next = this.pieceComplete()
+        ? 'that was the last stage of this piece'
+        : this.stageCleared()
+          ? 'move on when you are ready'
+          : 'one more clean run to clear this stage';
       const worst = this.worstMeasures()[0];
       if (worst) {
         return `Bar ${worst.label} slipped, but the run still counts — ${next}.`;

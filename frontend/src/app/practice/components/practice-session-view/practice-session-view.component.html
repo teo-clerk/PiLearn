@@ -15,6 +15,12 @@
       [midiAvailable]="midiAvailable()"
       [midiSupported]="midiSupported()"
       [midiBlocked]="midiBlocked()"
+      [midiAccess]="midiAccess()"
+      [midiDeviceName]="midiDeviceName()"
+      [midiLastKey]="midiLastKey()"
+      [midiKeyStamp]="midiKeyStamp()"
+      [isStarterPiece]="isStarterPiece()"
+      (midiStatus)="onMidiStatus()"
       [qwertyOctave]="qwertyOctave()"
       [isGuest]="isGuest()"
       (play)="start()"
@@ -35,6 +41,8 @@
       [goal]="stageGoalLine()"
       [hint]="stripHint()"
       [waiting]="isWaitingForLearner()"
+      [handsPath]="handsPath()"
+      [activeHand]="activeHand()"
     />
 
     <!-- Alerts. Genuinely exceptional conditions only: each one is either blocking
@@ -46,6 +54,21 @@
         <span><strong>Click to enable audio.</strong>
           Your browser blocks sound until you interact with the page.</span>
       </button>
+    }
+
+    @if (showMidiHelp()) {
+      <div class="alert alert--midi" role="alert">
+        <span aria-hidden="true">⚠</span>
+        <span><strong>MIDI permission is blocked.</strong> In Chrome/Chromium on localhost,
+          click the tune/lock icon in the address bar → Site settings → MIDI devices →
+          Allow, then reload. You can practise with QWERTY or on-screen keys right now.</span>
+        <button
+          type="button"
+          class="alert__dismiss"
+          aria-label="Dismiss MIDI help"
+          (click)="dismissMidiHelp()"
+        >✕</button>
+      </div>
     }
 
     @if (requiresReview()) {
@@ -67,7 +90,9 @@
             [targetNotes]="hudNotes()"
             [anyKey]="isRhythmStage()"
             [lastVerdict]="lastVerdict()"
-            [lastDeviationMs]="lastDeviationMs()"
+            [timing]="hudTiming()"
+            [lastPlayedName]="lastPlayedName()"
+            [lastExpectedName]="lastExpectedName()"
           />
         </div>
         <app-score-viewer
@@ -80,7 +105,7 @@
       <section class="stage__keyboard" aria-label="Keyboard">
         <!-- Between the score and the keys, which is where the learner is already
              looking while they play. -->
-        <app-hit-feedback />
+        <app-hit-feedback [waitPace]="waitTiming()" />
 
         <app-virtual-keyboard
           [activeMidiNotes]="activeNotes()"
@@ -115,6 +140,10 @@
       [result]="result"
       [stageCleared]="stageCleared()"
       [measureNumbers]="measureNumbers()"
+      [pieceComplete]="pieceCleared()"
+      [nextPieceTitle]="nextPiece()?.title ?? null"
+      (nextPiece)="openNextPiece()"
+      (backToPath)="backToLibrary()"
       (retry)="retryStage()"
       (advance)="advanceStage()"
       (dismiss)="dismissSummary()"

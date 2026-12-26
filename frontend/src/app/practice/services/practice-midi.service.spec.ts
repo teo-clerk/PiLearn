@@ -228,6 +228,22 @@ describe('PracticeMidiService device discovery', () => {
     expect(playLearnerNote).not.toHaveBeenCalled();
   });
 
+  it('releases any held notes when a keyboard is unplugged mid-note', async () => {
+    const piano = casio();
+    access.inputs.set(piano.id, piano);
+    const service = await boot();
+
+    piano.send(NOTE_ON_C4);
+    TestBed.tick();
+    expect(service.heldNotes()).toEqual([60]);
+
+    access.unplug(piano);
+    TestBed.tick();
+
+    expect(service.heldNotes()).toEqual([]);
+    expect(stopLearnerNote).toHaveBeenCalledWith(60);
+  });
+
   /**
    * `snd-seq-dummy` gives every Linux box a "Midi Through" port. Counting it as a
    * keyboard would light the option on machines with no piano — and remembering it
@@ -311,6 +327,68 @@ describe('PracticeMidiService device discovery', () => {
 
     expect(service.isBlocked()).toBeTrue();
     expect(service.hasDevice()).toBeFalse();
+  });
+
+  // ── What the MIDI status pill reads ───────────────────────────────────────
+
+  it('names the connected instrument, and forgets the name when it is unplugged', async () => {
+    const piano = casio();
+    access.inputs.set(piano.id, piano);
+    const service = await boot();
+    expect(service.deviceName()).toBe('CASIO USB-MIDI MIDI 1');
+
+    access.unplug(piano);
+
+    expect(service.deviceName()).toBeNull();
+  });
+
+  it('reports the access request while it is pending, then that it was granted', async () => {
+    const service = TestBed.inject(PracticeMidiService);
+    expect(service.accessState()).toBe('requesting');
+
+    await service.ready();
+
+    expect(service.accessState()).toBe('granted');
+  });
+
+  it('reports the access request while it is pending, then that it was refused', async () => {
+    request.and.rejectWith(new DOMException('MIDI blocked by the user', 'NotAllowedError'));
+    spyOn(console, 'error');
+    const service = TestBed.inject(PracticeMidiService);
+    expect(service.accessState()).toBe('requesting');
+
+    await service.ready();
+
+    expect(service.accessState()).toBe('denied');
+  });
+
+  it('names any key pressed outside an attempt, on a keyboard plugged in late', async () => {
+    const service = await boot();
+    expect(service.lastKeyName()).toBeNull();
+    const piano = casio();
+    access.plug(piano);
+
+    piano.send(NOTE_ON_C4);
+
+    expect(service.lastKeyName()).toBe('C4');
+    expect(service.lastKeyStamp()).toBe(1);
+  });
+
+  it('counts each press of the same key, and no release', async () => {
+    const piano = casio();
+    access.inputs.set(piano.id, piano);
+    const service = await boot();
+
+    piano.send(NOTE_ON_C4);
+    // Casio's release: a note-on with velocity 0.
+    piano.send([0x90, 60, 0]);
+    expect(service.lastKeyStamp()).toBe(1);
+    expect(service.heldNotes()).toEqual([]);
+
+    piano.send(NOTE_ON_C4);
+
+    expect(service.lastKeyName()).toBe('C4');
+    expect(service.lastKeyStamp()).toBe(2);
   });
 
   it('touches nothing on the server', async () => {

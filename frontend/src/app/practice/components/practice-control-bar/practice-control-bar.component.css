@@ -5,26 +5,26 @@
    give that space back to the sheet music. Rows are ~2.25rem, so the bar costs about
    8rem total instead of 22. */
 
-/* Local aliases for the app tokens.
-   Declared once here instead of repeating `var(--color-x, #hex)` at every use: the
-   fallback hex appeared about sixty times in this file, which on its own pushed the
-   component past the 6 kB style budget. One declaration per token also means a theme
-   change has one place to look. */
+/* Local aliases for the app tokens, which `styles.css` defines globally. Short names
+   keep this stylesheet inside the 6 kB component budget. */
 :host {
-  --c-sunk: var(--color-surface-sunken, #0c0c0e);
-  --c-raise: var(--color-surface-raised, #232327);
-  --c-surf: var(--color-surface, #18181b);
-  --c-edge2: var(--color-border-strong, #4b4b53);
-  --c-edge: var(--color-border, #35353b);
-  --c-dim: var(--color-text-muted, #a1a1aa);
-  --c-faint: var(--color-text-faint, #71717a);
-  --c-fg: var(--color-text, #f4f4f5);
-  --c-acc2: var(--color-accent-strong, #34d399);
-  --c-on-acc: var(--color-accent-contrast, #04231a);
-  --c-acc: var(--color-accent, #10b981);
-  --c-ok: var(--color-correct, #22c55e);
-  --c-bad: var(--color-wrong, #ef4444);
-  --c-warn: var(--color-warn, #f59e0b);
+  --c-sunk: var(--color-surface-sunken);
+  --c-raise: var(--color-surface-raised);
+  --c-surf: var(--color-surface);
+  --c-edge2: var(--color-border-strong);
+  --c-edge: var(--color-border);
+  --c-dim: var(--color-text-muted);
+  --c-faint: var(--color-text-faint);
+  --c-fg: var(--color-text);
+  --c-acc2: var(--color-accent-strong);
+  --c-on-acc: var(--color-accent-contrast);
+  --c-acc: var(--color-accent);
+  --c-ok: var(--color-correct);
+  --c-bad: var(--color-wrong);
+  --c-warn: var(--color-warn);
+  /* Violet acts; cyan says what is on. */
+  --c-on: var(--color-cyan);
+  --c-on2: var(--color-cyan-strong);
 
   /* Motion duration. Zeroed under reduced-motion below, so no rule has to be
      repeated there and nothing added later can be forgotten. */
@@ -143,7 +143,7 @@
 .progress__fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--c-acc);
+  background: linear-gradient(90deg, var(--c-acc), var(--c-on));
   transition: width var(--t) ease;
 }
 
@@ -215,9 +215,9 @@
 }
 
 .ctl--on {
-  border-color: var(--c-acc);
-  background: #10281f;
-  color: var(--c-acc2);
+  border-color: var(--c-on);
+  background: #062630;
+  color: var(--c-on2);
 }
 
 /*
@@ -249,15 +249,16 @@
 
 .play-btn:hover { background: var(--c-acc2); }
 
+/* Dark text: white on this rose is under 4:1. */
 .play-btn--stop {
   background: var(--c-bad);
-  color: #fff;
+  color: #1c0309;
 }
 
-.play-btn--stop:hover { background: #f87171; }
+.play-btn--stop:hover { background: #fb7185; }
 
-:is(.icon-btn, .nav-btn, .ctl, .play-btn, .segmented__option, .guest-pill):focus-visible {
-  outline: 2px solid var(--c-acc);
+:is(.icon-btn, .nav-btn, .ctl, .play-btn, .segmented__option, .guest-pill, input):focus-visible {
+  outline: 2px solid var(--c-on);
   outline-offset: 2px;
 }
 
@@ -291,7 +292,7 @@
 
 .readout[data-band='good'] { color: var(--c-ok); }
 .readout[data-band='fair'] { color: var(--c-warn); }
-.readout[data-band='poor'] { color: #fca5a5; }
+.readout[data-band='poor'] { color: #fda4af; }
 /* Nothing scored yet: neutral, not judged. */
 .readout[data-band='idle'] { color: var(--c-dim); }
 
@@ -346,7 +347,7 @@
 
 .segmented__option--active {
   background: var(--c-raise);
-  color: var(--c-acc2);
+  color: var(--c-on2);
 }
 
 .segmented__option:disabled {
@@ -363,7 +364,7 @@
   background: var(--c-edge2);
 }
 
-.pulse--active { background: var(--c-acc); }
+.pulse--active { background: var(--c-on); }
 
 .pulse--active[data-beat] { animation: beat-flash 0.14s ease-out; }
 
