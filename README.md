@@ -2,15 +2,35 @@
 
 # PiLearn
 
-**Turn a sheet-music PDF into a practice plan you can actually follow.**
+**Plug in a USB MIDI piano, open one local URL, and go from absolute zero to playing real songs.**
 
-Upload a score. PiLearn reads the notes, works out how hard each bar is, and builds a
-step-by-step roadmap around *your* level — starting, if you have never played before, with
-tapping the rhythm and finding one key at a time.
-
-Then it listens while you play.
+Follow the built-in zero-to-songs starter path (Find Middle C → Hot Cross Buns → Mary Had a Little Lamb → Au Clair de la Lune → Lightly Row → Ode to Joy → Satie, Beethoven & Bach openings) — or upload your own sheet-music PDF for an adaptive step-by-step roadmap.
 
 </div>
+
+---
+
+## Solo Learner Quick Start (Zero to First Song)
+
+No Docker build, no `.env` secrets, and no 6 GB OMR image required for daily practice:
+
+1. **Plug in your USB MIDI piano** and power it on (or use QWERTY / click-touch with no hardware).
+2. **Start PiLearn locally:**
+
+```bash
+./tools/practise.sh
+```
+
+3. **Open <http://localhost:4200>** in **Chrome, Chromium, or Brave** (required for WebMIDI).
+4. **Confirm MIDI on the Home HUD:** check the green/cyan pill showing your keyboard's name and press any key on the *Play any key* test strip — it lights up cyan immediately.
+5. **Click *Start from zero · Step 1*** (`Find Middle C & Five-Finger Walk`). Your progress saves automatically in your browser.
+
+```bash
+./tools/practise.sh --stop          # stop the local frontend server
+./tools/practise.sh --with-backend  # also start Postgres/MinIO/Redis/backend (skips OMR worker)
+```
+
+> Already have the Docker stack running? `./tools/practise.sh` detects and reuses it automatically.
 
 ---
 ## What it is
